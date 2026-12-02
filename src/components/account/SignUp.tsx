@@ -1,0 +1,116 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useRef, useState, type FormEvent } from 'react';
+import { Icon } from '@/components/Icon';
+import { useApp } from '@/components/providers/AppProvider';
+import { AuthShell, AuthSwitch, FieldError, PasswordField, PhoneField } from './AuthShell';
+import { shake, useFakeSubmit, useForm } from './useForm';
+import { gap } from './style';
+
+/** Password strength 0–4, same scoring as the prototype. */
+const pwScore = (v: string) => {
+  let s = 0;
+  if (v.length >= 8) s++;
+  if (/\d/.test(v)) s++;
+  if (/[A-Z]/.test(v) || /[^\w]/.test(v)) s++;
+  if (v.length >= 12) s++;
+  return v ? Math.max(1, s) : 0;
+};
+
+export function SignUp({ initialRole = 'student' }: { initialRole?: 'student' | 'owner' }) {
+  const { i18n, toast, register } = useApp();
+  const { t, href } = i18n;
+  const router = useRouter();
+  const form = useForm({
+    first: { required: true }, last: { required: true },
+    phone: { required: true, kind: 'phone' }, email: { required: true, kind: 'email' }, newpw: { required: true, minLength: 8, kind: 'password' },
+  });
+  const [role, setRole] = useState<'student' | 'owner'>(initialRole);
+  const [terms, setTerms] = useState(false);
+  const termsRef = useRef<HTMLLabelElement>(null);
+  const [loading, run] = useFakeSubmit();
+
+  const score = pwScore(form.values.newpw ?? '');
+  const pwHints = [
+    t('Use 8+ characters with a number.', 'استخدم ٨ حروف أو أكتر ومعاهم رقم.'),
+    t('Weak', 'ضعيف'), t('Okay', 'مقبول'), t('Good', 'كويس'), t('Strong', 'قوي'),
+  ];
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const fieldsOk = form.validate();
+    if (!terms) shake(termsRef.current);
+    if (!fieldsOk || !terms) { toast(t('Please check the highlighted fields', 'راجع الخانات المعلّمة'), 'alert'); return; }
+    const v = form.values;
+    run(() => {
+      const res = register({ role, first: v.first.trim(), last: v.last.trim(), email: v.email, phone: v.phone, password: v.newpw });
+      if (!res.ok) {
+        form.focus(res.taken);
+        toast(res.taken === 'email'
+          ? t('An account with this email already exists — sign in instead.', 'فيه حساب بالإيميل ده — ادخل بيه.')
+          : t('An account with this mobile number already exists — sign in instead.', 'فيه حساب برقم الموبايل ده — ادخل بيه.'), 'alert', [href('/signin'), t('Sign in', 'ادخل')]);
+        return;
+      }
+      // Both verify their number next; students then set up their profile, owners land on their dashboard.
+      router.push(href('/verify'));
+      toast(t('We sent you a code', 'بعتنالك كود'), 'chat');
+    });
+  };
+
+  const reqErr = <FieldError>{t('Required', 'مطلوب')}</FieldError>;
+  return (
+    <AuthShell art={role === 'owner' ? 'keys' : 'twin'}>
+      <AuthSwitch active="signup" />
+      <h1 className="h2">{role === 'owner' ? t('List your property on MAKANZA', 'اعرض عقارك على مكانزا') : t('Create your account', 'اعمل حسابك')}</h1>
+      <p className="muted">{role === 'owner'
+        ? t('Create an owner account to list rooms, beds and flats and manage requests.', 'اعمل حساب مالك عشان تعرض الأوض والسراير والشقق وتتابع الطلبات.')
+        : t('It takes less than a minute.', 'مش هياخد دقيقة.')}</p>
+      <form className="stack" noValidate style={gap(16, { marginTop: 24 })} onSubmit={onSubmit}>
+        <div className="field">
+          <span className="label" id="role-label">{t('I’m registering as', 'بسجل كـ')}</span>
+          <div className="seg role-seg" role="radiogroup" aria-labelledby="role-label">
+            <button type="button" className={role === 'student' ? 'is-on' : ''} role="radio" aria-checked={role === 'student'} onClick={() => setRole('student')}>
+              <Icon name="cap" size="sm" />{t('Student', 'طالب')}
+            </button>
+            <button type="button" className={role === 'owner' ? 'is-on' : ''} role="radio" aria-checked={role === 'owner'} onClick={() => setRole('owner')}>
+              <Icon name="key" size="sm" />{t('Property owner', 'صاحب عقار')}
+            </button>
+          </div>
+        </div>
+        <div className="form-grid" style={{ gap: 12 }}>
+          <div className={form.fieldClass('first')}>
+            <label className="label" htmlFor="first">{t('First name', 'الاسم الأول')}</label>
+            <input className="input" id="first" autoComplete="given-name" required {...form.bind('first')} />{reqErr}
+          </div>
+          <div className={form.fieldClass('last')}>
+            <label className="label" htmlFor="last">{t('Last name', 'اسم العيلة')}</label>
+            <input className="input" id="last" autoComplete="family-name" required {...form.bind('last')} />{reqErr}
+          </div>
+        </div>
+        <PhoneField bind={form.bind('phone')} className={form.fieldClass('phone')} />
+        <div className={form.fieldClass('email')}>
+          <label className="label" htmlFor="email">{t('Email', 'الإيميل')}</label>
+          <div className="input-group"><Icon name="mail" /><input className="input" id="email" type="email" dir="ltr" autoComplete="email" required {...form.bind('email')} /></div>
+          <FieldError>{t('Enter a valid email address.', 'اكتب إيميل صحيح.')}</FieldError>
+        </div>
+        <PasswordField
+          id="newpw" label={t('Password', 'الباسورد')} autoComplete="new-password" bind={form.bind('newpw')} className={form.fieldClass('newpw')}
+          hint={<>
+            <div className="pw-meter" data-s={score} aria-hidden="true"><i /><i /><i /><i /></div>
+            <span className="hint" aria-live="polite">{pwHints[score]}</span>
+          </>}
+        />
+        <label className="check" style={{ fontSize: 14 }} ref={termsRef}>
+          <input type="checkbox" required name="terms" checked={terms} onChange={(e) => setTerms(e.target.checked)} />
+          {t('I agree to the Terms & Privacy Policy', 'موافق على الشروط وسياسة الخصوصية')}
+        </label>
+        <button className={`btn btn-primary btn-lg btn-block${loading ? ' is-loading' : ''}`} type="submit" aria-busy={loading}>{t('Create account', 'اعمل الحساب')}</button>
+      </form>
+      <p className="muted" style={{ textAlign: 'center', marginTop: 24, fontSize: 14.5 }}>
+        {t('Already have an account?', 'عندك حساب؟')} <Link href={href('/signin')} className="link">{t('Sign in', 'ادخل')}</Link>
+      </p>
+    </AuthShell>
+  );
+}

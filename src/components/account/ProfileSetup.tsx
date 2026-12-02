@@ -1,0 +1,128 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+import { TYPES, UNIS, type TypeId, type UniId } from '@/lib/data';
+import { DEMO_TODAY } from '@/lib/listing';
+import { Icon } from '@/components/Icon';
+import { useApp } from '@/components/providers/AppProvider';
+import { AuthShell } from './AuthShell';
+import { gap } from './style';
+
+type Setup = { uni: UniId | 'other'; year: number; types: TypeId[]; budget: number; move: string; gender: '' | 'female' | 'male' };
+
+export function ProfileSetup() {
+  const { i18n, signIn, toast, user } = useApp();
+  // Keep the account just created at sign-up; only fall back to the demo student when nobody is signed in.
+  const ensureSignedIn = () => { if (!user) signIn(); };
+  const { t, lt, num, money, href } = i18n;
+  const router = useRouter();
+  const [step, setStep] = useState(1);
+  const [d, setD] = useState<Setup>({ uni: 'bsu', year: 2, types: ['private'], budget: 5000, move: '2027-02-01', gender: '' });
+  const [notify, setNotify] = useState(true);
+  const headRef = useRef<HTMLHeadingElement>(null);
+  const firstStep = useRef(true);
+
+  // Move focus to the new step's heading so keyboard/screen-reader users follow along.
+  useEffect(() => {
+    if (firstStep.current) { firstStep.current = false; return; }
+    headRef.current?.focus();
+  }, [step]);
+
+  const patch = (p: Partial<Setup>) => setD((s) => ({ ...s, ...p }));
+  const toggleType = (k: TypeId) => patch({ types: d.types.includes(k) ? d.types.filter((x) => x !== k) : [...d.types, k] });
+  const finish = () => {
+    ensureSignedIn();
+    router.push(href('/dashboard'));
+    toast(t('Profile ready — welcome to MAKANZA!', 'الملف جاهز — أهلاً بيك في مكانزا!'), 'sparkle');
+  };
+  const next = () => (step < 3 ? setStep(step + 1) : finish());
+  const skip = () => { ensureSignedIn(); };
+
+  const uniOpt = (k: UniId | 'other', icon: 'cap' | 'compass', label: string) => (
+    <button key={k} type="button" className={`rtype-opt${d.uni === k ? ' is-on' : ''}`} role="radio" aria-checked={d.uni === k}
+      onClick={() => patch({ uni: k })} style={{ flexDirection: 'row', alignItems: 'center', padding: 16 }}>
+      <span className="ri"><Icon name={icon} /></span>
+      <b style={{ color: 'var(--cedar)' }}>{label}</b>
+      <span className="radio" style={{ top: '50%', transform: 'translateY(-50%)' }} />
+    </button>
+  );
+  const chip = (on: boolean, onClick: () => void, children: React.ReactNode, key?: string) => (
+    <button key={key} type="button" className={`chip${on ? ' is-on' : ''}`} aria-pressed={on} onClick={onClick}>{children}</button>
+  );
+
+  return (
+    <AuthShell art="hero">
+      <div className="setup-steps" role="progressbar" aria-valuemin={1} aria-valuemax={3} aria-valuenow={step} aria-label={t('Step', 'خطوة') + ` ${num(step)} / ${num(3)}`}>
+        {[1, 2, 3].map((i) => <i key={i} className={i <= step ? 'on' : ''} />)}
+      </div>
+
+      {step === 1 && (
+        <>
+          <h1 className="h2" ref={headRef} tabIndex={-1}>{t('Where do you study?', 'بتدرس فين؟')}</h1>
+          <p className="muted" style={{ marginBottom: 24 }}>{t('We’ll show places close to your campus first.', 'هنوريك الأماكن القريبة من جامعتك الأول.')}</p>
+          <div className="stack" style={gap(10)} role="radiogroup" aria-label={t('Where do you study?', 'بتدرس فين؟')}>
+            {(Object.keys(UNIS) as UniId[]).map((k) => uniOpt(k, 'cap', lt(UNIS[k])))}
+            {uniOpt('other', 'compass', t('Other / not a student yet', 'حاجة تانية / لسه مش طالب'))}
+          </div>
+          <div className="field" style={{ marginTop: 18 }}>
+            <label className="label" htmlFor="year">{t('Academic year', 'السنة الدراسية')}</label>
+            <select className="select" id="year" value={d.year} onChange={(e) => patch({ year: Number(e.target.value) })}>
+              {[1, 2, 3, 4, 5].map((y) => <option key={y} value={y}>{t('Year ' + y, 'سنة ' + num(y))}</option>)}
+            </select>
+          </div>
+        </>
+      )}
+
+      {step === 2 && (
+        <>
+          <h1 className="h2" ref={headRef} tabIndex={-1}>{t('What are you looking for?', 'بتدور على إيه؟')}</h1>
+          <p className="muted" style={{ marginBottom: 24 }}>{t('Pick all that apply.', 'اختار كل اللي يناسبك.')}</p>
+          <div className="fchips">
+            {(Object.keys(TYPES) as TypeId[]).map((k) =>
+              chip(d.types.includes(k), () => toggleType(k), <><Icon name={TYPES[k].icon} size="sm" />{lt(TYPES[k].name)}</>, k))}
+          </div>
+          <div className="field" style={{ marginTop: 24 }}>
+            <label className="label" htmlFor="sbudget">{t('Monthly budget', 'الميزانية الشهرية')}: <span className="num rust">{money(d.budget)}</span></label>
+            <input id="sbudget" type="range" className="range" min={1000} max={15000} step={500} value={d.budget}
+              aria-valuetext={money(d.budget)} onChange={(e) => patch({ budget: Number(e.target.value) })} />
+          </div>
+          <div className="field" style={{ marginTop: 12 }}>
+            <label className="label" htmlFor="smove">{t('When do you want to move in?', 'عايز تسكن إمتى؟')}</label>
+            <input className="input" id="smove" type="date" value={d.move} min={DEMO_TODAY} onChange={(e) => patch({ move: e.target.value })} />
+          </div>
+        </>
+      )}
+
+      {step === 3 && (
+        <>
+          <h1 className="h2" ref={headRef} tabIndex={-1}>{t('Almost done', 'خلاص قربنا')}</h1>
+          <p className="muted" style={{ marginBottom: 24 }}>{t('Optional — helps us suggest places whose rules fit you.', 'اختياري — بيساعدنا نقترح أماكن قواعدها تناسبك.')}</p>
+          <div className="field">
+            <span className="label">{t('Housing preference', 'تفضيل السكن')}</span>
+            <div className="fchips">
+              {([['female', t('Female-only housing', 'سكن طالبات')], ['male', t('Male-only housing', 'سكن طلبة')], ['', t('Prefer not to say', 'مش عايز أحدد')]] as const).map(([v, l]) =>
+                chip(d.gender === v, () => patch({ gender: v }), l, v || 'none'))}
+            </div>
+          </div>
+          <label className="check" style={{ marginTop: 18 }}>
+            <span className="switch"><input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} /></span>
+            {t('Notify me about new places near my university', 'بلغني بالأماكن الجديدة جنب جامعتي')}
+          </label>
+        </>
+      )}
+
+      <div className="row" style={{ justifyContent: 'space-between', marginTop: 32 }}>
+        {step > 1 ? (
+          <button type="button" className="btn btn-ghost" onClick={() => setStep(step - 1)}><Icon name="arrowL" size="sm" />{t('Back', 'رجوع')}</button>
+        ) : (
+          <Link href={href('/dashboard')} className="btn btn-ghost" onClick={skip}>{t('Skip', 'تخطي')}</Link>
+        )}
+        <button type="button" className="btn btn-primary btn-lg" onClick={next}>
+          {step < 3 ? t('Continue', 'كمّل') : t('Finish', 'خلصنا')}<Icon name="arrowR" size="sm" />
+        </button>
+      </div>
+    </AuthShell>
+  );
+}

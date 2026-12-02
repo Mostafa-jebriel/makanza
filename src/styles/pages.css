@@ -1,0 +1,13 @@
+/* Page-level additions for how-it-works / about / contact / list-property / legal / design-system.
+   Everything else comes from globals.css (the prototype stylesheet). */
+
+/* In-page anchors (/list-property#verification, design-system section nav) clear the sticky header. */
+.mkz-anchor, .ds-sec { scroll-margin-top: calc(var(--header-h) + 16px); }
+
+/* Design system: official logo lockups rendered from /public/brand/logo. */
+.logo-demo img { max-width: 100%; }
+.ds-lockups { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-top: 16px; }
+.ds-lockup { border-radius: 16px; background: var(--linen); border: 1px solid rgba(184, 164, 140, .4); padding: 24px; display: grid; gap: 14px; justify-items: center; align-content: space-between; min-height: 170px; }
+.ds-lockup img { height: 56px; width: auto; max-width: 100%; }
+.ds-lockup .caption { text-align: center; color: var(--olive); }
+.ds-proposal { display: flex; align-items: center; gap: 8px; margin: 28px 0 0; color: var(--rust); font-weight: 600; font-size: 14px; }
