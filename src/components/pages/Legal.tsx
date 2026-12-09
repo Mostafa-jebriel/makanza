@@ -1,5 +1,7 @@
 import type { CSSProperties } from 'react';
 import { makeI18n, type Lang } from '@/lib/i18n';
+import type { CmsPage } from '@/lib/api/cms';
+import { CmsBody } from './CmsBody';
 import { PageHero } from './PageHero';
 
 export const legalTitle = (lang: Lang, kind: 'privacy' | 'terms') => {
@@ -7,9 +9,20 @@ export const legalTitle = (lang: Lang, kind: 'privacy' | 'terms') => {
   return kind === 'privacy' ? t('Privacy Policy', 'سياسة الخصوصية') : t('Terms & Conditions', 'الشروط والأحكام');
 };
 
-/** Placeholder legal page — final text to be supplied by MAKANZA. */
-export function Legal({ lang, kind }: { lang: Lang; kind: 'privacy' | 'terms' }) {
-  const { t } = makeI18n(lang);
+/** Legal page: the published CMS page (8.1) when there is one, otherwise the design placeholder. */
+export function Legal({ lang, kind, page }: { lang: Lang; kind: 'privacy' | 'terms'; page: CmsPage | null }) {
+  const { t, fdate } = makeI18n(lang);
+  if (page) {
+    return (
+      <>
+        <PageHero eyebrow={t('Legal', 'قانوني')} title={page.title}
+          sub={page.updated_at ? t(`Last updated ${fdate(page.updated_at.slice(0, 10))}`, `آخر تحديث ${fdate(page.updated_at.slice(0, 10))}`) : null} />
+        <section className="section" style={{ paddingTop: 0 }}>
+          <div className="container" style={{ maxWidth: 760 }}><div className="panel"><CmsBody html={page.body_html} /></div></div>
+        </section>
+      </>
+    );
+  }
   const bar = (width: string, extra?: CSSProperties) => ({ height: 14, width, animation: 'none', ...extra });
   return (
     <>

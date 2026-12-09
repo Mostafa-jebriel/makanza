@@ -294,3 +294,28 @@ export const TEMPLATE_KEYS: Record<string, string[]> = { 'broadcast.announcement
 export const adminTemplates = () => apiAll<ApiTemplate>('/admin/notification-templates', { per_page: 50 });
 export const createTemplate = (body: { key: string; channel: string; locale: string; subject?: string | null; body: string; is_active?: boolean }) => apiData<ApiTemplate>('/admin/notification-templates', { method: 'POST', body });
 export const updateTemplate = (id: number, body: { subject?: string | null; body?: string; is_active?: boolean }) => apiData<ApiTemplate>(`/admin/notification-templates/${id}`, { method: 'PATCH', body });
+
+/* ---- 8.1 CMS admin: pages (`cms_pages.manage`), FAQs (`faqs.manage`), banners (`banners.manage`), contact messages (`contact_messages.manage`) ---- */
+export type ApiCmsPage = { id: number; key: string; slug: string; type: 'system' | 'custom'; title: string; body: string | null; translations: { ar?: { title?: string | null; body?: string | null } }; status: 'draft' | 'published'; seo_title: string | null; seo_description: string | null; published_at: string | null; updated_at: string | null };
+export type ApiAdminFaq = { id: number; question: string; answer: string; translations: { ar?: { question?: string | null; answer?: string | null } }; category: string | null; sort_order: number; is_active: boolean; updated_at: string | null };
+export type ApiBanner = { id: number; type: 'banner' | 'promo'; title: string; translations: { ar?: { title?: string | null; alt_text?: string | null } }; image_url: string; alt_text: string | null; link_url: string | null; placement: string; starts_at: string | null; ends_at: string | null; sort_order: number; is_active: boolean; created_at: string | null };
+export type ApiContactMessage = { id: number; name: string; email: string; phone: string | null; subject: string | null; message: string; status: 'new' | 'read' | 'replied' | 'spam'; user_id: number | null; handled_by: { id: number; name: string } | null; handled_at: string | null; created_at: string };
+export type CmsPageInput = Partial<Pick<ApiCmsPage, 'slug' | 'title' | 'body' | 'translations' | 'status' | 'seo_title' | 'seo_description'>>;
+export const adminCmsPages = () => apiAll<ApiCmsPage>('/admin/cms-pages', { per_page: 50 });
+export const createCmsPage = (body: CmsPageInput) => apiData<ApiCmsPage>('/admin/cms-pages', { method: 'POST', body });
+export const updateCmsPage = (id: number, body: CmsPageInput) => apiData<ApiCmsPage>(`/admin/cms-pages/${id}`, { method: 'PATCH', body });
+export const deleteCmsPage = (id: number) => api(`/admin/cms-pages/${id}`, { method: 'DELETE' });
+export type FaqInput = Partial<Pick<ApiAdminFaq, 'question' | 'answer' | 'translations' | 'category' | 'is_active'>>;
+export const adminFaqs = () => apiData<ApiAdminFaq[]>('/admin/faqs');
+export const createFaq = (body: FaqInput) => apiData<ApiAdminFaq>('/admin/faqs', { method: 'POST', body });
+export const updateFaq = (id: number, body: FaqInput) => apiData<ApiAdminFaq>(`/admin/faqs/${id}`, { method: 'PATCH', body });
+export const deleteFaq = (id: number) => api(`/admin/faqs/${id}`, { method: 'DELETE' });
+export const orderFaqs = (ids: number[]) => apiData<ApiAdminFaq[]>('/admin/faqs/order', { method: 'PUT', body: { ids } });
+export const adminBanners = () => apiData<ApiBanner[]>('/admin/banners');
+export const createBanner = (form: FormData) => apiData<ApiBanner>('/admin/banners', { method: 'POST', body: form });
+export const updateBanner = (id: number, body: Partial<Omit<ApiBanner, 'id' | 'image_url' | 'created_at'>>) => apiData<ApiBanner>(`/admin/banners/${id}`, { method: 'PATCH', body });
+export const replaceBannerImage = (id: number, form: FormData) => apiData<ApiBanner>(`/admin/banners/${id}/image`, { method: 'POST', body: form });
+export const deleteBanner = (id: number) => api(`/admin/banners/${id}`, { method: 'DELETE' });
+export const adminContactMessages = () => apiAll<ApiContactMessage>('/admin/contact-messages', { per_page: 50 }, 5);
+export const openContactMessage = (id: number) => apiData<ApiContactMessage>(`/admin/contact-messages/${id}`);
+export const setContactMessageStatus = (id: number, status: 'read' | 'replied' | 'spam') => apiData<ApiContactMessage>(`/admin/contact-messages/${id}/status`, { method: 'POST', body: { status } });

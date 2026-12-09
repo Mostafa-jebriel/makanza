@@ -4,9 +4,12 @@ import type { CSSProperties } from 'react';
 import { makeI18n, type Lang } from '@/lib/i18n';
 import { imgSrc } from '@/lib/listing';
 import { Icon, type IconName } from '@/components/Icon';
+import type { CmsPage } from '@/lib/api/cms';
+import { CmsBody } from './CmsBody';
 import { PageHero } from './PageHero';
 
-export function About({ lang }: { lang: Lang }) {
+/** About page: design content, plus the published CMS `about` page text (8.1) right after the hero. */
+export function About({ lang, page }: { lang: Lang; page: CmsPage | null }) {
   const { t, href } = makeI18n(lang);
   const values: [IconName, string, string][] = [
     ['verified', t('Trust first', 'الثقة الأول'), t('Verified listings, clear contracts and no hidden costs.', 'إعلانات متوثقة وعقود واضحة ومفيش تكاليف مخفية.')],
@@ -21,6 +24,11 @@ export function About({ lang }: { lang: Lang }) {
         title={t('Every place, under one roof.', 'كل مكان، تحت سقف واحد.')}
         sub={t('MAKANZA grows from the Arabic word makān — place. We believe finding a home should feel like coming home.', 'اسم مكانزا جاي من كلمة «مكان». إحنا مؤمنين إن التدوير على بيت لازم يكون إحساسه زي الرجوع للبيت.')}
       />
+      {page && (
+        <section className="section" style={{ paddingTop: 0 }}>
+          <div className="container" style={{ maxWidth: 760 }}><div className="panel"><h2 className="h-sec">{page.title}</h2><CmsBody html={page.body_html} /></div></div>
+        </section>
+      )}
       <section className="section" style={{ paddingTop: 0 }}>
         <div className="container split">
           <div className="photo reveal" style={{ aspectRatio: '4/3.2' }}>

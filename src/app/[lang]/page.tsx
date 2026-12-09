@@ -7,6 +7,7 @@ import { isLang, makeI18n } from '@/lib/i18n';
 import { imgSrc } from '@/lib/listing';
 import { Icon, type IconName } from '@/components/Icon';
 import { Faq } from '@/components/Faq';
+import { fetchFaqs } from '@/lib/api/cms';
 import { PropertyCard, SecHead } from '@/components/ui';
 import { SearchWidget } from '@/components/home/SearchWidget';
 import { Collections, FindPlaceButton, QuoteSlider } from '@/components/home/HomeInteractive';
@@ -36,7 +37,7 @@ export default async function HomePage({ params }: { params: Promise<{ lang: str
 
   const catFrom = (k: TypeId) => { const xs = LISTINGS.filter((p) => p.type === k).map((p) => p.price); return xs.length ? Math.min(...xs) : 0; };
   const catCount = (k: TypeId) => LISTINGS.filter((p) => p.type === k).length;
-  const faqs: [string, string][] = [
+  const designFaqs: [string, string][] = [
     [t('How can I find student accommodation?', 'إزاي ألاقي سكن طلبة؟'), t('Use the search at the top: choose your university or area, type, budget and move-in date. Then filter, compare and save the places you like.', 'استخدم البحث اللي فوق: اختار جامعتك أو المنطقة، والنوع، والميزانية، وتاريخ السكن. وبعدين فلتر وقارن واحفظ اللي عجبك.')],
     [t('Are listings verified?', 'الإعلانات متوثقة؟'), t('Listings with the Verified badge were reviewed by our team — owner identity and that the place matches its photos. Listings without it haven’t been reviewed yet.', 'الإعلانات اللي عليها «متوثق» فريقنا راجعها — هوية المالك وإن المكان زي الصور. اللي من غيرها لسه ما اتراجعتش.')],
     [t('Can I contact the property owner directly?', 'أقدر أكلم صاحب العقار على طول؟'), t('Yes — message owners through MAKANZA. Phone numbers are shared once the owner accepts your request.', 'أيوه — ابعت للمالك من خلال مكانزا. رقم التليفون بيظهر لما المالك يقبل طلبك.')],
@@ -44,6 +45,9 @@ export default async function HomePage({ params }: { params: Promise<{ lang: str
     [t('How do I arrange a property viewing?', 'إزاي أحجز معاينة؟'), t('Open a listing, choose a room or bed, and tap Request a viewing. The owner confirms a time with you.', 'افتح الإعلان، اختار أوضة أو سرير، ودوس اطلب معاينة. المالك هيأكد المعاد معاك.')],
     [t('What happens after I submit a booking request?', 'إيه اللي بيحصل بعد طلب الحجز؟'), t('A booking request is not a confirmed rental. The owner reviews and replies; the rental is confirmed only once you both sign the agreement. Track every step in your dashboard.', 'طلب الحجز مش إيجار مؤكد. المالك بيراجع ويرد؛ والإيجار بيتأكد بس لما تمضوا العقد. تابع كل خطوة من لوحتك.')],
   ];
+  // FAQs from the CMS (8.1); the design copy is the fallback only when the API is unreachable, like the listings above.
+  let faqs = designFaqs;
+  try { faqs = (await fetchFaqs(lang)).map((f): [string, string] => [f.question, f.answer]); } catch { /* keep the design FAQs */ }
   const benefits: [IconName, string, string][] = [
     ['verified', t('Verified Listings', 'إعلانات متوثقة'), t('Properties are reviewed to help you find trustworthy accommodation.', 'بنراجع العقارات عشان تلاقي سكن تثق فيه.')],
     ['tag', t('Transparent Pricing', 'أسعار شفافة'), t('Clear prices and details, with no hidden costs.', 'أسعار وتفاصيل واضحة، من غير تكاليف مخفية.')],
@@ -238,7 +242,7 @@ export default async function HomePage({ params }: { params: Promise<{ lang: str
         </div>
       </section>
 
-      <section className="section" id="faq" style={{ paddingTop: 0 }}>
+      {faqs.length > 0 && <section className="section" id="faq" style={{ paddingTop: 0 }}>
         <div className="container">
           <SecHead eyebrow={t('FAQ', 'أسئلة شائعة')} title={t('Questions, answered.', 'أسئلتك، ليها إجابة.')} n="09"
             action={<Link href={href('/contact')} className="btn btn-outline"><Icon name="chat" size="sm" />{t('Contact support', 'كلم الدعم')}</Link>} />
@@ -247,7 +251,7 @@ export default async function HomePage({ params }: { params: Promise<{ lang: str
             <Faq items={faqs.slice(3)} defaultOpen={-1} />
           </div>
         </div>
-      </section>
+      </section>}
     </>
   );
 }

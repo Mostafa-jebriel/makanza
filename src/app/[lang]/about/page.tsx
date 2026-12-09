@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { isLang, makeI18n } from '@/lib/i18n';
 import { About } from '@/components/pages/About';
+import { fetchCmsPage } from '@/lib/api/cms';
 
 type Props = { params: Promise<{ lang: string }> };
 
@@ -18,5 +19,5 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function Page({ params }: Props) {
   const { lang } = await params;
   if (!isLang(lang)) notFound();
-  return <About lang={lang} />;
+  return <About lang={lang} page={await fetchCmsPage('about', lang)} />;
 }
