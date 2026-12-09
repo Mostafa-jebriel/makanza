@@ -8,10 +8,10 @@
    so the design's extra columns and detail tabs are not shown here. */
 import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  activateUser, adminUser, decideVerification, deleteUser, verificationDocumentPath, verificationsOf, type ApiVerificationRequest, adminUsers, blockUser, suspendUser, unblockUser, userActivity, type ApiActivityItem, type ApiAdminUser,
+  activateUser, adminUser, decideVerification, deleteUser, verificationsOf, type ApiVerificationRequest, adminUsers, blockUser, suspendUser, unblockUser, userActivity, type ApiActivityItem, type ApiAdminUser,
 } from '@/lib/api/admin';
-import { ApiError, openPrivateFile } from '@/lib/api/client';
-import { ACTIVITY_ACTION, LOGIN_EVENT, USER_API_ST, VERIFY_API_ST, VREQ_ST, VREQ_TYPE } from '@/lib/admin/labels';
+import { ApiError } from '@/lib/api/client';
+import { ACTIVITY_ACTION, LOGIN_EVENT, USER_API_ST, VERIFY_API_ST } from '@/lib/admin/labels';
 import { Icon } from '@/components/Icon';
 import { Overlay, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
 import { useI18n } from '@/components/providers/AppProvider';
@@ -21,6 +21,7 @@ import { KV } from '../ui';
 import { useOpenParam, useOpsQuery } from '../ops/shared';
 import { LiveState, TextPrompt, apiErrText, day, useLive, useStaff } from '../ops/live';
 import { UserForm, obligationText } from './UserForm';
+import { VerificationList } from '../verify/VerificationList';
 
 type Role = 'tenant' | 'landlord';
 type Prompt = { kind: 'suspend' | 'block' | 'delete'; id: number } | { kind: 'vreject' | 'vinfo'; id: number; requestId: number } | null;
@@ -317,53 +318,19 @@ function ActivityFeed({ id }: { id: number }) {
   );
 }
 
-/** Verification requests of one student or owner (7.2-E), with documents and the review actions. */
+/** Verification requests of one student or owner (7.2-E). */
 function VerificationPanel({ userId, onApprove, onAsk }: {
   userId: number; onApprove: (requestId: number) => void; onAsk: (kind: 'vreject' | 'vinfo', requestId: number) => void;
 }) {
-  const { t, lt } = useI18n();
-  const { fmt, toastMsg } = useAdmin();
+  const { t } = useI18n();
   const load = useCallback(() => verificationsOf('user', userId), [userId]);
   const live = useLive<ApiVerificationRequest>(load);
-  const open = (r: ApiVerificationRequest, documentId: number) =>
-    openPrivateFile(verificationDocumentPath(r.id, documentId)).catch((e) => toastMsg(apiErrText(e, t('Could not open the file', 'معرفناش نفتح الملف')), 'alert'));
-  const kb = (n: number) => `${Math.max(1, Math.round(n / 1024))} KB`;
-
   return (
     <>
       <h4 style={{ margin: '20px 0 8px' }}>{t('Verification requests', 'طلبات التوثيق')}</h4>
       <LiveState live={live}>
-        {live.rows.length ? (
-          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 14 }}>
-            {live.rows.map((r) => (
-              <li key={r.id}>
-                <b>{lt(VREQ_TYPE[r.type]) || r.type}</b> <StatusPill map={VREQ_ST} k={r.status} />
-                <small className="muted-s" style={{ display: 'block' }}>
-                  {[r.created_at && fmt.fdate(day(r.created_at)), r.reviewed_by?.name && `${t('reviewed by', 'راجعه')} ${r.reviewed_by.name}`].filter(Boolean).join(' · ')}
-                </small>
-                {r.review_note && <p className="muted-s">“{r.review_note}”</p>}
-                {r.documents?.length ? (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                    {r.documents.map((d) => (
-                      <button key={d.id} type="button" className="btn btn-ghost btn-sm" onClick={() => void open(r, d.id)}>
-                        <Icon name="doc" size="sm" />{d.original_name} <small className="muted-s">{kb(d.size_bytes)}</small>
-                      </button>
-                    ))}
-                  </div>
-                ) : <p className="muted-s">{t('Documents removed.', 'المستندات اتمسحت.')}</p>}
-                {r.status === 'pending' && (
-                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                    <button type="button" className="btn btn-primary btn-sm" onClick={() => onApprove(r.id)}><Icon name="verified" size="sm" />{t('Approve', 'وافق')}</button>
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => onAsk('vinfo', r.id)}>{t('Ask for more', 'اطلب معلومات')}</button>
-                    <button type="button" className="btn btn-ghost btn-sm" style={{ color: 'var(--danger)' }} onClick={() => onAsk('vreject', r.id)}>{t('Reject', 'ارفض')}</button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : <p className="muted-s">{t('No verification requests yet.', 'مفيش طلبات توثيق لسه.')}</p>}
+        <VerificationList rows={live.rows} onApprove={onApprove} onAsk={onAsk} />
       </LiveState>
     </>
   );
 }
-

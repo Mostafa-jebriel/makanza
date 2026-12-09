@@ -148,3 +148,5 @@ export const verificationRequest = (id: number) => apiData<ApiVerificationReques
 export const decideVerification = (id: number, action: 'approve' | 'reject' | 'request-info', note: string | null) =>
   apiData<ApiVerificationRequest>(`/admin/verification-requests/${id}/${action}`, { method: 'POST', body: note ? { note } : {} });
 export const verificationDocumentPath = (id: number, documentId: number) => `/admin/verification-requests/${id}/documents/${documentId}`;
+export const verificationQueue = (type: VerificationType, status: VerificationStatus = 'pending') =>
+  apiAll<ApiVerificationRequest>('/admin/verification-requests', { per_page: 50, 'filter[type]': type, 'filter[status]': status }, 4);
