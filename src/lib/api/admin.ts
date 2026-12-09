@@ -232,3 +232,20 @@ export const broadcastDeliveries = (id: number) => apiAll<ApiDelivery>(`/admin/n
 export const sendBroadcast = (body: { title: string; body: string; audience: { roles?: string[]; user_ids?: number[] }; channels: string[]; scheduled_at?: string }) =>
   apiData<ApiBroadcast>('/admin/notifications/broadcasts', { method: 'POST', body });
 export const cancelBroadcast = (id: number) => apiData<ApiBroadcast>(`/admin/notifications/broadcasts/${id}/cancel`, { method: 'POST' });
+
+/* ---- 7.4 analytics (`analytics.{report}`) and exports (`exports.create`; others' exports `exports.download_all`) ---- */
+export type ReportKey = 'users' | 'properties' | 'occupancy' | 'bookings' | 'financial' | 'maintenance';
+export type ExportFormat = 'csv' | 'xlsx' | 'pdf';
+export interface ReportQuery { from: string; to: string; interval: 'day' | 'week' | 'month'; filters?: Record<string, string | number> }
+export type ApiReport = Record<string, unknown> & { report: ReportKey; range: { from: string; to: string; interval: string }; series: Record<string, string | number>[] };
+export interface ApiExport {
+  id: number; report: ReportKey; format: ExportFormat; filters: Record<string, unknown> | null;
+  status: 'queued' | 'processing' | 'ready' | 'failed' | 'expired'; size_bytes: number | null; row_count: number | null; error: string | null;
+  requested_by?: { id: number; name: string }; created_at: string; finished_at: string | null; expires_at: string | null;
+}
+const reportParams = (q: ReportQuery) => ({ 'filter[from]': q.from, 'filter[to]': q.to, interval: q.interval, ...Object.fromEntries(Object.entries(q.filters ?? {}).map(([k, v]) => [`filter[${k}]`, v])) });
+export const analyticsReport = (report: ReportKey, q: ReportQuery) => apiData<ApiReport>(`/admin/analytics/${report}`, { query: reportParams(q) });
+export const requestExport = (report: ReportKey, format: ExportFormat, q: ReportQuery) =>
+  apiData<ApiExport>('/admin/exports', { method: 'POST', body: { report, format, filters: { from: q.from, to: q.to, interval: q.interval, ...(q.filters ?? {}) } } });
+export const myExports = () => apiAll<ApiExport>('/admin/exports', { per_page: 50 }, 2);
+export const exportDownloadPath = (id: number) => `/admin/exports/${id}/download`;

@@ -157,3 +157,13 @@ export async function openPrivateFile(path: string) {
   window.open(url, '_blank', 'noopener');
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+/** Download a private file (streamed by an authorized endpoint) under the given file name. */
+export async function downloadPrivateFile(path: string, filename: string) {
+  const res = await raw(path);
+  if (!res.ok) throw await toError(res);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
