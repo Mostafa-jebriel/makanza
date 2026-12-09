@@ -5,24 +5,24 @@
    …/complete {start_date, end_date, occupants_count?} (`bookings.manage`).
    GET /admin/rentals[/{id}] (`rentals.view_all`); POST …/end, …/cancel {reason_code, note?} (`rentals.manage`);
    contracts: GET /admin/rentals/{id}/contracts, download (`contracts.view`), approve/reject {note} (`contracts.review`).
-   Viewing requests (appointments) have no admin API, so the design's "Viewing" tab is not shown. */
+   Viewings: GET /admin/appointments, read only (D81) — admins see them but do not change them. */
 import { Suspense, useCallback, useState } from 'react';
 import {
-  adminBooking, adminBookings, adminContractPath, adminRental, adminRentalContracts, adminRentals, bookingAction,
+  adminAppointments, adminBooking, adminBookings, adminContractPath, adminRental, adminRentalContracts, adminRentals, bookingAction,
   cancelRental, completeBooking, endRental, reviewContract,
 } from '@/lib/api/admin';
-import type { ApiBooking } from '@/lib/api/bookings';
+import type { ApiAppointment, ApiBooking } from '@/lib/api/bookings';
 import type { ApiContract } from '@/lib/api/contracts';
 import { openPrivateFile } from '@/lib/api/client';
 import type { ApiRental } from '@/lib/api/portal';
-import { BOOKING_API_ST, CONTRACT_API_ST, RENTAL_API_ST, VERIFY_API_ST } from '@/lib/admin/labels';
+import { APPT_API_ST, BOOKING_API_ST, CONTRACT_API_ST, RENTAL_API_ST, VERIFY_API_ST } from '@/lib/admin/labels';
 import { RENTAL_CANCEL_REASON } from '@/lib/portal/labels';
 import { Icon } from '@/components/Icon';
 import { Field, Overlay, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
 import { useI18n } from '@/components/providers/AppProvider';
 import { useAdmin } from '../AdminPortal';
 import { DataTable } from '../DataTable';
-import { KV } from '../ui';
+import { KV, Seg } from '../ui';
 import { useOpenParam, useOpsQuery } from '../ops/shared';
 import { LiveState, TextPrompt, apiErrText, day, useLive, useStaff } from '../ops/live';
 
@@ -54,6 +54,67 @@ function History({ rows }: { rows?: { from_status: string | null; to_status: str
 export function LiveRequestsScreen() { return <Suspense fallback={null}><LiveRequests /></Suspense>; }
 
 function LiveRequests() {
+  const { t } = useI18n();
+  const [view, setView] = useState<'bookings' | 'viewings'>('bookings');
+  return <>
+    <PageHead title={t('Requests & bookings', 'الطلبات والحجوزات')} sub={t('Booking requests and viewings from students. Owners answer them; admins monitor and step in when needed.', 'طلبات الحجز والمعاينات من الطلاب. المالك بيرد عليها؛ والأدمن بيتابع ويتدخل لو لزم.')}
+      actions={<Seg<'bookings' | 'viewings'> value={view} onChange={setView} label={t('Request kind', 'نوع الطلب')} items={[['bookings', t('Bookings', 'الحجوزات')], ['viewings', t('Viewings', 'المعاينات')]]} />} />
+    {view === 'bookings' ? <BookingRequests /> : <Viewings />}
+  </>;
+}
+
+function Viewings() {
+  const { t, lt, num } = useI18n();
+  const { fmt } = useAdmin();
+  const live = useLive<ApiAppointment>(adminAppointments);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const R = live.rows, x = R.find((a) => a.id === openId);
+  const when = (a: ApiAppointment) => `${fmt.fdate(day(a.starts_at))} ${a.starts_at.slice(11, 16)}`;
+  return (
+    <LiveState live={live}>
+      <div className="stats">
+        <StatCard icon="calendar" tone="t-cedar" value={num(R.length)} label={t('All viewings', 'كل المعاينات')} />
+        <StatCard icon="clock" tone="t-saff" value={num(R.filter((a) => a.status === 'proposed').length)} label={t('Proposed', 'مقترحة')} />
+        <StatCard icon="check" tone="t-succ" value={num(R.filter((a) => a.status === 'confirmed').length)} label={t('Confirmed', 'متأكدة')} />
+        <StatCard icon="close" tone="t-terra" value={num(R.filter((a) => a.status === 'no_show').length)} label={t('No-shows', 'محدش حضر')} />
+      </div>
+      <DataTable<ApiAppointment>
+        id="live-viewings" rows={R} rowKey={(a) => String(a.id)} exportName="viewings"
+        placeholder={t('Search student, listing or ID…', 'دوّر بالطالب أو الإعلان أو الكود…')}
+        search={(a) => `${a.id} ${a.tenant?.name ?? ''} ${a.listing?.title ?? ''}`}
+        tabs={[{ value: 'all', label: t('All', 'الكل'), test: () => true }, ...Object.entries(APPT_API_ST).map(([k, v]) => ({ value: k, label: lt(v.label), test: (a: ApiAppointment) => a.status === k }))]}
+        dateFilter={{ label: t('Viewing date', 'ميعاد المعاينة'), get: (a) => day(a.starts_at) }}
+        columns={[
+          { key: 'student', header: t('Student', 'الطالب'), render: (a) => <b>{a.tenant?.name ?? '—'}</b>, sortValue: (a) => a.tenant?.name ?? '', csv: (a) => a.tenant?.name ?? '' },
+          { key: 'listing', header: t('Listing', 'الإعلان'), render: (a) => a.listing?.title ?? '—', sortValue: (a) => a.listing?.title ?? '', csv: (a) => a.listing?.title ?? '' },
+          { key: 'when', header: t('When', 'إمتى'), render: (a) => <span className="num">{when(a)}</span>, sortValue: (a) => a.starts_at, csv: (a) => a.starts_at },
+          { key: 'status', header: t('Status', 'الحالة'), render: (a) => <StatusPill map={APPT_API_ST} k={a.status} />, sortValue: (a) => a.status, csv: (a) => a.status },
+          { key: 'id', header: 'ID', render: (a) => <code>{a.id}</code>, sortValue: (a) => a.id, csv: (a) => a.id },
+        ]}
+        onRowClick={(a) => setOpenId(a.id)}
+      />
+      {x && <Overlay kind="drawer" onClose={() => setOpenId(null)} title={`${t('Viewing', 'معاينة')} #${x.id}`}
+        body={<>
+          <div className="dw-sec"><StatusPill map={APPT_API_ST} k={x.status} /></div>
+          <KV rows={[
+            [t('Student', 'الطالب'), x.tenant ? `${x.tenant.name} · #${x.tenant.id}` : '—'],
+            [t('Listing', 'الإعلان'), x.listing?.title ?? '—'],
+            [t('When', 'إمتى'), `${when(x)} → ${x.ends_at.slice(11, 16)}${x.timezone ? ` (${x.timezone})` : ''}`],
+            [t('Proposed by', 'اقترحها'), x.proposed_by == null ? '—' : x.proposed_by === x.tenant?.id ? t('Student', 'الطالب') : t('Owner', 'المالك')],
+            !!x.booking_id && [t('Booking request', 'طلب الحجز'), `#${x.booking_id}`],
+            !!x.confirmed_at && [t('Confirmed', 'اتأكدت'), fmt.fdate(day(x.confirmed_at))],
+            !!x.completed_at && [t('Done', 'اتعملت'), fmt.fdate(day(x.completed_at))],
+            !!x.cancelled_at && [t('Cancelled', 'اتلغت'), fmt.fdate(day(x.cancelled_at))],
+            !!x.cancellation_reason && [t('Cancel reason', 'سبب الإلغاء'), `“${x.cancellation_reason}”`],
+            !!x.note && [t('Note', 'ملاحظة'), `“${x.note}”`],
+          ]} />
+          <p className="muted-s" style={{ marginTop: 16 }}>{t('Admins can see viewings but not change them; the student and the owner manage them.', 'الأدمن يقدر يشوف المعاينات بس مايغيّرهاش؛ الطالب والمالك هما اللي بيديروها.')}</p>
+        </>} />}
+    </LiveState>
+  );
+}
+
+function BookingRequests() {
   const { t, lt, num } = useI18n();
   const { fmt } = useAdmin();
   const q = useOpsQuery();
@@ -65,7 +126,6 @@ function LiveRequests() {
 
   return (
     <>
-      <PageHead title={t('Requests & bookings', 'الطلبات والحجوزات')} sub={t('Booking requests from students. Owners accept or decline; admins monitor and step in when needed.', 'طلبات الحجز من الطلاب. المالك بيقبل أو يرفض؛ والأدمن بيتابع ويتدخل لو لزم.')} />
       <LiveState live={live}>
         <div className="stats">
           <StatCard icon="inbox" tone="t-cedar" value={num(R.length)} label={t('All requests', 'كل الطلبات')} />

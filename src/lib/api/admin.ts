@@ -5,7 +5,7 @@
    - 6.16 maintenance:  GET /admin/maintenance-requests; POST start/resolve{note}/reject{reason}/assign{assignee_id}/comments{body}
    - 6.18 support:      GET /admin/support-cases (index is filtered by the caller's view permissions); POST messages{body,is_internal}/status{status,note}/assign{assignee_id}
    Everything else under /admin stays in roadmap 7.3/7.7 (Stage D). */
-import type { ApiBooking } from './bookings';
+import type { ApiAppointment, ApiBooking } from './bookings';
 import type { ApiContract } from './contracts';
 import type { ApiRental, ApiRentPayment } from './portal';
 import type { ApiRefund } from './refunds';
@@ -214,3 +214,6 @@ export const adjustCommission = (id: number, amount: string, note: string | null
 export const adminRefunds = () => apiAll<ApiRefund>('/admin/refunds', { per_page: 50 }, 10);
 export const decideRefund = (id: number, action: 'approve' | 'reject', note: string | null) => apiData<ApiRefund>(`/admin/refunds/${id}/${action}`, { method: 'POST', body: note ? { note } : {} });
 export const processRefund = (id: number, reference: string | null) => apiData<ApiRefund>(`/admin/refunds/${id}/process`, { method: 'POST', body: reference ? { reference } : {} });
+
+/* ---- 7.3-D admin viewing appointments, read only (D81; `bookings.view_all|requests.view_all`) ---- */
+export const adminAppointments = () => apiAll<ApiAppointment>('/admin/appointments', { per_page: 50 }, 10);
