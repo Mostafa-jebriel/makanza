@@ -31,6 +31,8 @@ export function useLive<T extends { id: number }>(load: () => Promise<T[]>) {
 }
 
 /** Loading / error / 403 wrapper for a live admin list. */
+export type Live<T extends { id: number }> = ReturnType<typeof useLive<T>>;
+
 export function LiveState({ live, children }: { live: { loading: boolean; loaded: boolean; error: ApiError | null; reload: () => void }; children: ReactNode }) {
   const { t } = useI18n();
   if (live.error?.status === 403) {

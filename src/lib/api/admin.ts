@@ -7,8 +7,9 @@
    Everything else under /admin stays in roadmap 7.3/7.7 (Stage D). */
 import type { ApiBooking } from './bookings';
 import type { ApiContract } from './contracts';
-import type { ApiRental } from './portal';
-import { api, apiAll, apiData, apiPage } from './client';
+import type { ApiRental, ApiRentPayment } from './portal';
+import type { ApiRefund } from './refunds';
+import { api, apiAll, apiData, apiPage, type Money } from './client';
 import type { ApiMaintenance } from './portal';
 import type { ApiSupportCase, ApiSupportMessage, SupportStatus } from './support';
 import type { ReportReason, ReportTarget } from './reports';
@@ -190,3 +191,26 @@ export const adminRentalContracts = (rentalId: number) => apiAll<ApiContract>(`/
 export const adminContractPath = (id: number) => `/admin/contracts/${id}/download`;
 export const reviewContract = (id: number, action: 'approve' | 'reject', note: string | null) =>
   apiData<ApiContract>(`/admin/contracts/${id}/${action}`, { method: 'POST', body: note ? { note } : {} });
+
+/* ---- 7.3-C admin money: rent payments (`payments.view`; record `payments.record`; platform `payments.record_platform`),
+   commissions (`commissions.view`; collect/waive/adjust `commissions.manage`), refunds (`refunds.view`; decide `refunds.manage`) ---- */
+export interface RentSummaryRow { currency: string; paid: string; outstanding: string; overdue: string }
+export interface CommissionSummaryRow { currency: string; status: string; count: number; amount: string }
+export interface ApiCommission {
+  id: number; rental_id: number; payer_type: 'student' | 'owner' | string; payer_id: number; amount: Money; status: 'due' | 'collected' | 'waived' | string;
+  calculation: Record<string, unknown> | null; due_date: string | null; collected_at: string | null; collection_note: string | null;
+  waived_at: string | null; waive_reason: string | null; created_at: string;
+}
+export const adminRentPayments = () => apiAll<ApiRentPayment>('/admin/rent-payments', { per_page: 50 }, 10);
+export const rentSummary = () => apiData<RentSummaryRow[]>('/admin/rent-payments/summary');
+export const recordRentPayment = (id: number, body: { paid_at: string; method: string; reference?: string; note?: string }) =>
+  apiData<ApiRentPayment>(`/admin/rent-payments/${id}/record`, { method: 'POST', body });
+export const markPlatformCollected = (id: number) => apiData<ApiRentPayment>(`/admin/rent-payments/${id}/mark-platform-collected`, { method: 'POST' });
+export const adminCommissions = () => apiAll<ApiCommission>('/admin/commissions', { per_page: 50 }, 10);
+export const commissionSummary = () => apiData<CommissionSummaryRow[]>('/admin/commissions/summary');
+export const collectCommission = (id: number, note: string | null) => apiData<ApiCommission>(`/admin/commissions/${id}/collect`, { method: 'POST', body: note ? { note } : {} });
+export const waiveCommission = (id: number, reason: string) => apiData<ApiCommission>(`/admin/commissions/${id}/waive`, { method: 'POST', body: { reason } });
+export const adjustCommission = (id: number, amount: string, note: string | null) => apiData<ApiCommission>(`/admin/commissions/${id}`, { method: 'PATCH', body: note ? { amount, note } : { amount } });
+export const adminRefunds = () => apiAll<ApiRefund>('/admin/refunds', { per_page: 50 }, 10);
+export const decideRefund = (id: number, action: 'approve' | 'reject', note: string | null) => apiData<ApiRefund>(`/admin/refunds/${id}/${action}`, { method: 'POST', body: note ? { note } : {} });
+export const processRefund = (id: number, reference: string | null) => apiData<ApiRefund>(`/admin/refunds/${id}/process`, { method: 'POST', body: reference ? { reference } : {} });
