@@ -60,3 +60,30 @@ export const supportSetStatus = (id: number, status: Exclude<SupportStatus, 'ope
 /** Assignee must hold the case type's manage permission. */
 export const supportAssign = (id: number, assigneeId: number) => apiData<ApiAdminSupportCase>(`/admin/support-cases/${id}/assign`, { method: 'POST', body: { assignee_id: assigneeId } });
 export const adminSupportAttachmentPath = (id: number) => `/admin/support-attachments/${id}/download`;
+
+/* ---- 7.1 dashboard (`GET /admin/dashboard`, `GET /admin/dashboard/growth`, both `dashboard.view`) ----
+   `revenue`/`warnings` only with `dashboard.financial`; `recent_activity` only with `audit_logs.view` (D77).
+   Aggregates are cached up to 60 s on the server (D53). */
+export type RentableCounts = { total: number; available: number; reserved: number; occupied: number };
+export interface ApiAdminDashboard {
+  users: { students: number; owners: number };
+  properties: {
+    total: number;
+    by_approval: Record<'pending' | 'approved' | 'rejected', number>;
+    by_display_status: Record<'available' | 'rented' | 'pending' | 'rejected' | 'inactive', number>;
+  };
+  rentables: Record<'unit' | 'room' | 'bed', RentableCounts>;
+  bookings: Record<'pending' | 'accepted' | 'rejected' | 'cancelled' | 'completed', number>;
+  listings: { published: number; pending_review: number };
+  revenue?: { by_currency: { currency: string; collected: string; count: number }[] };
+  warnings?: string[];
+  recent_activity?: { id: number; action: string; actor: { id: number; name: string } | null; auditable_type: string; auditable_id: string; created_at: string | null }[];
+}
+export type GrowthInterval = 'day' | 'week' | 'month';
+export interface ApiGrowth {
+  interval: GrowthInterval; from: string; to: string;
+  series: { period: string; students: number; owners: number; properties: number; bookings: number }[];
+}
+export const adminDashboard = () => apiData<ApiAdminDashboard>('/admin/dashboard');
+export const adminGrowth = (interval: GrowthInterval, from?: string, to?: string) =>
+  apiData<ApiGrowth>('/admin/dashboard/growth', { query: { interval, ...(from ? { 'filter[from]': from } : {}), ...(to ? { 'filter[to]': to } : {}) } });

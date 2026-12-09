@@ -16,6 +16,7 @@ import { useAdmin } from '../AdminPortal';
 import { Delta, MockTag, PeriodBar, useRangeText } from '../ui';
 import { Sparkline } from '../charts';
 import { activityFeed, kpis } from '../overview/data';
+import { LiveOverview } from '../overview/live';
 import { FeedCard, FlagsDrawer, GeoCard, GrowthCard, KpiGroup, ListingsHealth, PendingActions, RentalActivity, RevenueCard } from '../overview/parts';
 
 export function AdminOverview() {
@@ -49,7 +50,11 @@ function OverviewInner() {
           <h1>{greet}, {lt(me?.name).split(' ')[0]}.</h1>
           <p>{t('Here’s how MAKANZA is doing', 'ده وضع مكانزا')} · <b>{rangeText(rg)}</b> {t('compared with the previous', 'مقارنةً بالفترة اللي قبلها')} {num(diffD(rg.from, rg.to) + 1)} {t('days', 'يوم')}.</p>
         </div>
-        <MockTag>{t('All figures: mock data', 'كل الأرقام: بيانات تجريبية')}</MockTag>
+      </div>
+      <LiveOverview />
+      <div className="row between">
+        <span className="eyebrow">{t('Design preview', 'معاينة التصميم')}</span>
+        <MockTag>{t('Everything below: mock data', 'كل اللي تحت: بيانات تجريبية')}</MockTag>
       </div>
       <PeriodBar />
       <div className="money2">
