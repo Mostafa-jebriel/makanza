@@ -8,10 +8,10 @@
    so the design's extra columns and detail tabs are not shown here. */
 import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  activateUser, adminUser, deleteUser, adminUsers, blockUser, suspendUser, unblockUser, userActivity, type ApiActivityItem, type ApiAdminUser,
+  activateUser, adminUser, decideVerification, deleteUser, verificationDocumentPath, verificationsOf, type ApiVerificationRequest, adminUsers, blockUser, suspendUser, unblockUser, userActivity, type ApiActivityItem, type ApiAdminUser,
 } from '@/lib/api/admin';
-import { ApiError } from '@/lib/api/client';
-import { ACTIVITY_ACTION, LOGIN_EVENT, USER_API_ST, VERIFY_API_ST } from '@/lib/admin/labels';
+import { ApiError, openPrivateFile } from '@/lib/api/client';
+import { ACTIVITY_ACTION, LOGIN_EVENT, USER_API_ST, VERIFY_API_ST, VREQ_ST, VREQ_TYPE } from '@/lib/admin/labels';
 import { Icon } from '@/components/Icon';
 import { Overlay, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
 import { useI18n } from '@/components/providers/AppProvider';
@@ -23,7 +23,7 @@ import { LiveState, TextPrompt, apiErrText, day, useLive, useStaff } from '../op
 import { UserForm, obligationText } from './UserForm';
 
 type Role = 'tenant' | 'landlord';
-type Prompt = { kind: 'suspend' | 'block' | 'delete'; id: number } | null;
+type Prompt = { kind: 'suspend' | 'block' | 'delete'; id: number } | { kind: 'vreject' | 'vinfo'; id: number; requestId: number } | null;
 
 const verifyOf = (u: ApiAdminUser) => u.student_profile?.verification_status ?? u.landlord_profile?.verification_status ?? null;
 
@@ -109,6 +109,7 @@ function UserDrawer({ id, onClose, onChanged, onDeleted }: { id: number; onClose
   const [prompt, setPrompt] = useState<Prompt>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [vKey, setVKey] = useState(0);
   const u = live.rows[0];
   const keep = (x: ApiAdminUser) => { live.replace(x); onChanged(x); };
   const canManage = has('users.manage'), canBlock = has('users.block'), canEdit = has('users.update'), canDelete = has('users.delete');
@@ -130,6 +131,17 @@ function UserDrawer({ id, onClose, onChanged, onDeleted }: { id: number; onClose
     body: t('The account becomes suspended, not active: activate it afterwards if the person should sign in again.', 'الحساب هيبقى موقوف مش نشط: فعّله بعد كده لو الشخص المفروض يدخل تاني.'),
     label: t('Unblock', 'شيل الحظر'),
     onOk: run(() => unblockUser(id), t('Block removed — account is suspended', 'الحظر اتشال — الحساب موقوف'), t('Could not remove the block', 'معرفناش نشيل الحظر')),
+  });
+
+  const verified = () => { setVKey((k) => k + 1); void live.reload(); };
+  const approve = (requestId: number) => confirm({
+    title: t('Approve this verification?', 'توافق على التوثيق ده؟'),
+    body: t('The account is marked verified. This is recorded in the audit log.', 'الحساب هيتعلّم إنه موثّق. ده بيتسجّل في سجل النشاط.'),
+    label: t('Approve', 'وافق'),
+    onOk: async () => {
+      try { await decideVerification(requestId, 'approve', null); toastMsg(t('Verification approved', 'التوثيق اتقبل')); verified(); }
+      catch (e) { toastMsg(apiErrText(e, t('Could not approve', 'معرفناش نوافق')), 'alert'); }
+    },
   });
 
   const sp = u?.student_profile, lp = u?.landlord_profile;
@@ -171,6 +183,7 @@ function UserDrawer({ id, onClose, onChanged, onDeleted }: { id: number; onClose
                 ))}
               </ul>
             ) : <p className="muted-s">{t('No status changes yet.', 'مفيش تغييرات في الحالة لسه.')}</p>}
+            {has('users.verify') && <VerificationPanel key={vKey} userId={u.id} onApprove={approve} onAsk={(kind, requestId) => setPrompt({ kind, id, requestId })} />}
             {has('users.view_activity') && <ActivityFeed id={u.id} />}
             {!canManage && !canBlock && !canEdit && !canDelete && <p className="muted-s">{t('Your role can view accounts but not change their status.', 'دورك يقدر يشوف الحسابات بس مايقدرش يغيّر حالتها.')}</p>}
           </>}</LiveState>}
@@ -206,7 +219,26 @@ function UserDrawer({ id, onClose, onChanged, onDeleted }: { id: number; onClose
           }}
         />
       )}
-      {prompt && prompt.kind !== 'delete' && (
+      {prompt && (prompt.kind === 'vreject' || prompt.kind === 'vinfo') && (
+        <TextPrompt
+          title={prompt.kind === 'vreject' ? t('Reject this verification?', 'ترفض التوثيق ده؟') : t('Ask for more information?', 'تطلب معلومات زيادة؟')}
+          body={prompt.kind === 'vreject'
+            ? t('The person sees your note and can send a new request.', 'الشخص هيشوف ملاحظتك ويقدر يبعت طلب جديد.')
+            : t('The request closes and the person is asked to send a new one with what is missing.', 'الطلب هيتقفل والشخص هيتطلب منه يبعت طلب جديد باللي ناقص.')}
+          label={t('Note to the person', 'ملاحظة للشخص')} required max={500}
+          okLabel={prompt.kind === 'vreject' ? t('Reject', 'ارفض') : t('Ask', 'اطلب')} danger={prompt.kind === 'vreject'}
+          onClose={() => setPrompt(null)}
+          onSubmit={async (note) => {
+            try {
+              await decideVerification(prompt.requestId, prompt.kind === 'vreject' ? 'reject' : 'request-info', note);
+              toastMsg(prompt.kind === 'vreject' ? t('Verification rejected', 'التوثيق اترفض') : t('More information requested', 'اتطلبت معلومات زيادة'));
+              verified();
+              return null;
+            } catch (e) { return apiErrText(e, t('Could not save the decision', 'معرفناش نحفظ القرار')); }
+          }}
+        />
+      )}
+      {prompt && (prompt.kind === 'suspend' || prompt.kind === 'block') && (
         <TextPrompt
           title={prompt.kind === 'block' ? t('Block this account?', 'تحظر الحساب ده؟') : t('Suspend this account?', 'توقف الحساب ده؟')}
           body={prompt.kind === 'block'
@@ -281,6 +313,56 @@ function ActivityFeed({ id }: { id: number }) {
       {err && <p role="alert" style={{ color: 'var(--danger)' }}>{err} <button type="button" className="btn btn-ghost" onClick={more}>{t('Try again', 'حاول تاني')}</button></p>}
       {busy && <p className="muted-s">{t('Loading…', 'جاري التحميل…')}</p>}
       {!busy && !err && page > 0 && page < last && <button type="button" className="btn btn-outline" onClick={more}>{t('Show more', 'اعرض أكتر')}</button>}
+    </>
+  );
+}
+
+/** Verification requests of one student or owner (7.2-E), with documents and the review actions. */
+function VerificationPanel({ userId, onApprove, onAsk }: {
+  userId: number; onApprove: (requestId: number) => void; onAsk: (kind: 'vreject' | 'vinfo', requestId: number) => void;
+}) {
+  const { t, lt } = useI18n();
+  const { fmt, toastMsg } = useAdmin();
+  const load = useCallback(() => verificationsOf('user', userId), [userId]);
+  const live = useLive<ApiVerificationRequest>(load);
+  const open = (r: ApiVerificationRequest, documentId: number) =>
+    openPrivateFile(verificationDocumentPath(r.id, documentId)).catch((e) => toastMsg(apiErrText(e, t('Could not open the file', 'معرفناش نفتح الملف')), 'alert'));
+  const kb = (n: number) => `${Math.max(1, Math.round(n / 1024))} KB`;
+
+  return (
+    <>
+      <h4 style={{ margin: '20px 0 8px' }}>{t('Verification requests', 'طلبات التوثيق')}</h4>
+      <LiveState live={live}>
+        {live.rows.length ? (
+          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 14 }}>
+            {live.rows.map((r) => (
+              <li key={r.id}>
+                <b>{lt(VREQ_TYPE[r.type]) || r.type}</b> <StatusPill map={VREQ_ST} k={r.status} />
+                <small className="muted-s" style={{ display: 'block' }}>
+                  {[r.created_at && fmt.fdate(day(r.created_at)), r.reviewed_by?.name && `${t('reviewed by', 'راجعه')} ${r.reviewed_by.name}`].filter(Boolean).join(' · ')}
+                </small>
+                {r.review_note && <p className="muted-s">“{r.review_note}”</p>}
+                {r.documents?.length ? (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                    {r.documents.map((d) => (
+                      <button key={d.id} type="button" className="btn btn-ghost btn-sm" onClick={() => void open(r, d.id)}>
+                        <Icon name="doc" size="sm" />{d.original_name} <small className="muted-s">{kb(d.size_bytes)}</small>
+                      </button>
+                    ))}
+                  </div>
+                ) : <p className="muted-s">{t('Documents removed.', 'المستندات اتمسحت.')}</p>}
+                {r.status === 'pending' && (
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => onApprove(r.id)}><Icon name="verified" size="sm" />{t('Approve', 'وافق')}</button>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => onAsk('vinfo', r.id)}>{t('Ask for more', 'اطلب معلومات')}</button>
+                    <button type="button" className="btn btn-ghost btn-sm" style={{ color: 'var(--danger)' }} onClick={() => onAsk('vreject', r.id)}>{t('Reject', 'ارفض')}</button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="muted-s">{t('No verification requests yet.', 'مفيش طلبات توثيق لسه.')}</p>}
+      </LiveState>
     </>
   );
 }

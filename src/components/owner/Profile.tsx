@@ -8,6 +8,7 @@ import { OWNER_TYPE } from '@/lib/portal/labels';
 import { Icon } from '@/components/Icon';
 import { useApp, useI18n } from '@/components/providers/AppProvider';
 import { Field, PageHead, useFakeLoad } from '@/components/portal/ui';
+import { VerificationCard } from '@/components/portal/VerificationCard';
 import { useOwner } from './OwnerPortal';
 
 type Form = { nameEn: string; nameAr: string; email: string; phone: string; address: string; ownerType: string };
@@ -118,6 +119,7 @@ export function OwnerProfile() {
           </form>
         </section>
       </div>
+      <VerificationCard role="landlord" properties={db.properties.map((x) => ({ id: x.id, name: lt(x.name) }))} />
     </>
   );
 }

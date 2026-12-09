@@ -13,6 +13,7 @@ import { Icon } from '@/components/Icon';
 import { useApp, useI18n } from '@/components/providers/AppProvider';
 import { usePortal } from '@/components/portal/StudentPortal';
 import { Avatar, Field, PageHead, Pill, useFakeLoad } from '@/components/portal/ui';
+import { VerificationCard } from '@/components/portal/VerificationCard';
 import { EMAIL_RE, PHONE_RE, STUDENT_ID_RE, focusFirstError, type Errors } from './account/form';
 import { Kv, LocalOverlay } from './money/shared';
 
@@ -77,6 +78,7 @@ export function Profile() {
             onDiscard={() => { setFormKey((k) => k + 1); toast(t('Changes discarded', 'التغييرات اتلغت'), 'refresh'); }} />
         </section>
       </div>
+      <VerificationCard role="tenant" />
       {phoneOpen && <PhoneModal onClose={closePhone} />}
     </>
   );

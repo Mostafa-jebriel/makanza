@@ -131,3 +131,20 @@ export interface ApiLoginHistory {
 export const userActivity = (id: number, page = 1) => apiPage<ApiActivityItem>(`/admin/users/${id}/activity`, { per_page: 20, page });
 export const loginHistory = (filter: { event?: LoginEvent; user_id?: number } = {}) =>
   apiAll<ApiLoginHistory>('/admin/login-history', { per_page: 50, ...(filter.event ? { 'filter[event]': filter.event } : {}), ...(filter.user_id ? { 'filter[user_id]': filter.user_id } : {}) }, 4);
+
+/* ---- 7.2-E verification queue (`users.verify` / `properties.verify`) ---- */
+export type VerificationType = 'student' | 'owner_identity' | 'property_ownership';
+export type VerificationStatus = 'pending' | 'approved' | 'rejected' | 'needs_info';
+export interface ApiVerificationRequest {
+  id: number; type: VerificationType; status: VerificationStatus;
+  subject: { type: 'user' | 'property'; id: number; name: string | null };
+  submitted_by?: { id: number; name: string; email: string }; reviewed_by?: { id: number; name: string } | null;
+  reviewed_at: string | null; review_note: string | null; created_at: string | null;
+  documents?: { id: number; original_name: string; mime_type: string; size_bytes: number; created_at: string | null }[];
+}
+export const verificationsOf = (subjectType: 'user' | 'property', subjectId: number) =>
+  apiAll<ApiVerificationRequest>('/admin/verification-requests', { per_page: 50, 'filter[subject_type]': subjectType, 'filter[subject_id]': subjectId }, 2);
+export const verificationRequest = (id: number) => apiData<ApiVerificationRequest>(`/admin/verification-requests/${id}`);
+export const decideVerification = (id: number, action: 'approve' | 'reject' | 'request-info', note: string | null) =>
+  apiData<ApiVerificationRequest>(`/admin/verification-requests/${id}/${action}`, { method: 'POST', body: note ? { note } : {} });
+export const verificationDocumentPath = (id: number, documentId: number) => `/admin/verification-requests/${id}/documents/${documentId}`;
