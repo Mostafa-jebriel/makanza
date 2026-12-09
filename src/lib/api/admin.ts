@@ -161,7 +161,7 @@ export interface ApiAdminProperty {
   property_type: { id: number; key?: string; name?: string }; location: { id: number; name?: string; slug?: string };
   address_line: string | null; status: 'active' | 'archived';
   approval_status: 'pending' | 'approved' | 'rejected'; approval_reviewed_at: string | null; approval_rejection_reason: string | null;
-  is_featured: boolean; featured_at: string | null; display_status: string | null;
+  is_featured: boolean; featured_at: string | null; featured_until?: string | null; featured_campaign_id?: number | null; display_status: string | null;
   landlord?: { id: number; name: string }; units_count?: number;
   amenities?: { id: number; key: string; name: string }[];
   images?: { id: number; url: string; is_cover: boolean; sort_order: number; alt_text?: string | null }[];
@@ -172,7 +172,8 @@ export const adminProperties = () => apiAll<ApiAdminProperty>('/admin/properties
 export const adminProperty = (id: number) => apiData<ApiAdminProperty>(`/admin/properties/${id}`);
 export const propertyApproval = (id: number, action: 'approve' | 'reject' | 'revoke', reason?: string) =>
   apiData<ApiAdminProperty>(`/admin/properties/${id}/${action}`, { method: 'POST', body: reason ? { reason } : {} });
-export const propertyFeature = (id: number, on: boolean) => apiData<ApiAdminProperty>(`/admin/properties/${id}/${on ? 'feature' : 'unfeature'}`, { method: 'POST' });
+/** 8.2: featuring takes an optional end (`featured_until`) and an active `featured` campaign (`campaign_id`). */
+export const propertyFeature = (id: number, on: boolean, opts?: { featured_until?: string | null; campaign_id?: number | null }) => apiData<ApiAdminProperty>(`/admin/properties/${id}/${on ? 'feature' : 'unfeature'}`, { method: 'POST', body: on ? opts : undefined });
 
 /* ---- 7.3-B admin bookings (`bookings.view_all|requests.view_all`; actions `bookings.manage`) and rentals
    (`rentals.view_all`; end/cancel `rentals.manage`; contracts `contracts.view` / `contracts.review`) ---- */
@@ -319,3 +320,13 @@ export const deleteBanner = (id: number) => api(`/admin/banners/${id}`, { method
 export const adminContactMessages = () => apiAll<ApiContactMessage>('/admin/contact-messages', { per_page: 50 }, 5);
 export const openContactMessage = (id: number) => apiData<ApiContactMessage>(`/admin/contact-messages/${id}`);
 export const setContactMessageStatus = (id: number, status: 'read' | 'replied' | 'spam') => apiData<ApiContactMessage>(`/admin/contact-messages/${id}/status`, { method: 'POST', body: { status } });
+
+/* ---- 8.2 campaigns (`campaigns.manage`) ---- */
+export type CampaignType = 'discount' | 'featured' | 'announcement';
+export type ApiCampaign = { id: number; name: string; description: string | null; type: CampaignType; status: 'draft' | 'scheduled' | 'active' | 'ended' | 'cancelled'; starts_at: string | null; ends_at: string | null; featured_properties_count?: number; created_by?: { id: number; name: string } | null; created_at: string | null; updated_at: string | null };
+export type CampaignInput = Partial<Pick<ApiCampaign, 'name' | 'description' | 'type' | 'starts_at' | 'ends_at'>>;
+export const adminCampaigns = (filter: Record<string, string> = {}) => apiAll<ApiCampaign>('/admin/campaigns', { per_page: 50, ...Object.fromEntries(Object.entries(filter).map(([k, v]) => [`filter[${k}]`, v])) });
+export const createCampaign = (body: CampaignInput) => apiData<ApiCampaign>('/admin/campaigns', { method: 'POST', body });
+export const updateCampaign = (id: number, body: CampaignInput) => apiData<ApiCampaign>(`/admin/campaigns/${id}`, { method: 'PATCH', body });
+export const startCampaign = (id: number) => apiData<ApiCampaign>(`/admin/campaigns/${id}/start`, { method: 'POST' });
+export const endCampaign = (id: number) => apiData<ApiCampaign>(`/admin/campaigns/${id}/end`, { method: 'POST' });

@@ -3,17 +3,17 @@
 /* Admin Properties — live (roadmap 7.3, matrix 3.14). API:
    GET /admin/properties, GET /admin/properties/{id} (`properties.view_all`);
    POST …/approve · /reject {reason} · /revoke {reason} (`properties.approve`);
-   POST …/feature · /unfeature (`properties.feature`); ownership proofs via the verification queue (`properties.verify`).
+   POST …/feature {featured_until?, campaign_id?} · /unfeature (`properties.feature`; 8.2 placements end on their date or with their campaign); ownership proofs via the verification queue (`properties.verify`).
    Occupancy, prices per room/bed and related requests have no admin property API yet, so the design's extra
    columns and detail sections are not shown here. */
 import { Suspense, useCallback, useState } from 'react';
 import {
-  adminProperties, adminProperty, propertyApproval, propertyFeature, verificationsOf,
-  type ApiAdminProperty, type ApiVerificationRequest,
+  adminCampaigns, adminProperties, adminProperty, propertyApproval, propertyFeature, verificationsOf,
+  type ApiAdminProperty, type ApiCampaign, type ApiVerificationRequest,
 } from '@/lib/api/admin';
 import { PROP_API_ST } from '@/lib/admin/labels';
 import { Icon } from '@/components/Icon';
-import { Overlay, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
+import { Field, Overlay, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
 import { useI18n } from '@/components/providers/AppProvider';
 import { useAdmin } from '../AdminPortal';
 import { DataTable } from '../DataTable';
@@ -85,6 +85,7 @@ function PropertyDrawer({ id, onClose, onChanged }: { id: number; onClose: () =>
   const [prompt, setPrompt] = useState<Prompt>(null);
   const [busy, setBusy] = useState(false);
   const [vKey, setVKey] = useState(0);
+  const [featuring, setFeaturing] = useState(false);
   const x = live.rows[0];
   const keep = (p: ApiAdminProperty) => { void live.reload(); onChanged(p); };
   const canApprove = has('properties.approve'), canFeature = has('properties.feature'), canVerify = has('properties.verify');
@@ -125,7 +126,7 @@ function PropertyDrawer({ id, onClose, onChanged }: { id: number; onClose: () =>
         <Overlay kind="drawer" onClose={onClose} title={x ? x.title : `#${id}`}
           body={<LiveState live={live}>{x && <>
             {cover && <img src={cover.url} alt={cover.alt_text ?? ''} style={{ width: '100%', borderRadius: 12, aspectRatio: '16/9', objectFit: 'cover', marginBottom: 12 }} />}
-            <div className="dw-sec">{x.display_status && <StatusPill map={PROP_API_ST} k={x.display_status} />} {x.is_featured && <span className="badge badge-soft"><Icon name="star" size="xs" />{t('Featured', 'مميّز')}</span>}</div>
+            <div className="dw-sec">{x.display_status && <StatusPill map={PROP_API_ST} k={x.display_status} />} {x.is_featured && <span className="badge badge-soft"><Icon name="star" size="xs" />{t('Featured', 'مميّز')}{x.featured_until ? ` · ${t('until', 'لحد')} ${fmt.fdate(day(x.featured_until))}` : ''}</span>}</div>
             <KV rows={[
               [t('Owner', 'المالك'), x.landlord ? `${x.landlord.name} · #${x.landlord.id}` : '—'],
               [t('Type', 'النوع'), x.property_type.name ?? '—'],
@@ -152,13 +153,14 @@ function PropertyDrawer({ id, onClose, onChanged }: { id: number; onClose: () =>
             {!hasActions && <p className="muted-s" style={{ marginTop: 16 }}>{t('Your role can view properties but not change them.', 'دورك يقدر يشوف العقارات بس مايقدرش يغيّرها.')}</p>}
           </>}</LiveState>}
           foot={hasActions ? <>
-            {canFeature && <button type="button" className="btn btn-ghost" disabled={busy} onClick={feature(!x.is_featured)}><Icon name="star" size="sm" />{x.is_featured ? t('Remove feature', 'شيل التمييز') : t('Feature', 'ميّز')}</button>}
+            {canFeature && <button type="button" className="btn btn-ghost" disabled={busy} onClick={x.is_featured ? feature(false) : () => setFeaturing(true)}><Icon name="star" size="sm" />{x.is_featured ? t('Remove feature', 'شيل التمييز') : t('Feature', 'ميّز')}</button>}
             {canApprove && st === 'approved' && <button type="button" className="btn btn-outline" disabled={busy} onClick={() => setPrompt({ kind: 'revoke', id })}>{t('Revoke approval', 'اسحب الموافقة')}</button>}
             {canApprove && st === 'pending' && <button type="button" className="btn btn-outline" disabled={busy} onClick={() => setPrompt({ kind: 'reject', id })}>{t('Reject', 'ارفض')}</button>}
             {canApprove && st === 'pending' && <button type="button" className="btn btn-primary" disabled={busy} onClick={approve}><Icon name="check" size="sm" />{t('Approve', 'وافق')}</button>}
           </> : undefined}
         />
       )}
+      {featuring && <FeatureModal id={id} onClose={() => setFeaturing(false)} onDone={(p) => { keep(p); toastMsg(t('Property featured', 'العقار اتميّز')); }} />}
       {prompt && (prompt.kind === 'reject' || prompt.kind === 'revoke') && (
         <TextPrompt
           title={prompt.kind === 'reject' ? t('Reject this property?', 'ترفض العقار ده؟') : t('Revoke the approval?', 'تسحب الموافقة؟')}
@@ -191,6 +193,49 @@ function PropertyDrawer({ id, onClose, onChanged }: { id: number; onClose: () =>
         />
       )}
     </>
+  );
+}
+
+/** 8.2: feature with an optional end date and an active featured campaign (campaign list needs `campaigns.manage`). */
+function FeatureModal({ id, onClose, onDone }: { id: number; onClose: () => void; onDone: (p: ApiAdminProperty) => void }) {
+  const { t } = useI18n();
+  const { has } = useStaff();
+  const canCampaigns = has('campaigns.manage');
+  const camps = useLive<ApiCampaign>(useCallback(async () => (canCampaigns ? adminCampaigns({ type: 'featured', status: 'active' }) : []), [canCampaigns]));
+  const [until, setUntil] = useState('');
+  const [cid, setCid] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const ok = async () => {
+    setBusy(true); setErr(null);
+    try {
+      onDone(await propertyFeature(id, true, { featured_until: until ? new Date(`${until}T23:59:00`).toISOString() : null, campaign_id: cid ? Number(cid) : null }));
+      onClose();
+    } catch (e) { setErr(apiErrText(e, t('Could not feature the property', 'معرفناش نميّز العقار'))); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Overlay title={t('Feature this property', 'ميّز العقار ده')} sub={t('Featured properties rank first in search.', 'العقارات المميّزة بتظهر الأول في البحث.')} onClose={onClose}
+      body={
+        <form onSubmit={(e) => { e.preventDefault(); void ok(); }} noValidate>
+          {canCampaigns && (
+            <Field label={t('Campaign (optional)', 'الحملة (اختياري)')} htmlFor="ft-c" hint={t('Only running featured campaigns. The placement ends with the campaign.', 'الحملات المميّزة الشغالة بس. التمييز بيخلص مع الحملة.')}>
+              <select id="ft-c" className="select" value={cid} onChange={(e) => setCid(e.target.value)}>
+                <option value="">{t('No campaign', 'من غير حملة')}</option>
+                {camps.rows.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </Field>
+          )}
+          <Field label={t('Featured until (optional)', 'مميّز لحد (اختياري)')} htmlFor="ft-u" hint={t('Empty = until removed (or the campaign ends).', 'فاضي = لحد ما يتشال (أو الحملة تخلص).')}>
+            <input id="ft-u" className="input" type="date" min={new Date().toISOString().slice(0, 10)} value={until} onChange={(e) => setUntil(e.target.value)} />
+          </Field>
+          {err && <p role="alert" style={{ color: 'var(--danger)' }}>{err}</p>}
+        </form>
+      }
+      foot={<>
+        <button type="button" className="btn btn-ghost" onClick={onClose}>{t('Cancel', 'إلغاء')}</button>
+        <button type="button" className={`btn btn-primary ${busy ? 'is-loading' : ''}`} disabled={busy} onClick={() => { void ok(); }}><Icon name="star" size="sm" />{t('Feature', 'ميّز')}</button>
+      </>} />
   );
 }
 
