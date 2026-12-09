@@ -3,13 +3,13 @@
 /* ==========================================================
    Payments (design B2 p-ops.js ROUTES.payments + paymentModal).
    Rent paid by tenants directly to the owner — records only, not MAKANZA revenue,
-   no payment gateway. All marked as demo data.
+   no payment gateway. Records come from /landlord/rent-payments (no demo tag since INT-10).
    ========================================================== */
 import { PAYMENT_METHOD, PAYMENT_STATUS } from '@/lib/portal/labels';
 import { OWNER_TODAY, spaceLabel } from '@/lib/owner/api';
 import { Icon } from '@/components/Icon';
 import { useI18n } from '@/components/providers/AppProvider';
-import { DemoTag, EmptyState, PageHead, PersonCell, StatCard, StatusPill } from '@/components/portal/ui';
+import { EmptyState, PageHead, PersonCell, StatCard, StatusPill } from '@/components/portal/ui';
 import { useOwner } from './OwnerPortal';
 import { THIS_MONTH, useModuleFilter } from './ops/shared';
 import { useOps } from './ops/overlays';
@@ -29,6 +29,7 @@ export function OwnerPayments() {
   const late = all.filter((x) => ['overdue', 'partially_paid'].includes(x.status));
   const outstanding = all.filter((x) => ['overdue', 'partially_paid'].includes(x.status) || (x.status === 'pending' && x.dueDate <= OWNER_TODAY)).reduce((s, x) => s + (x.amountDue - x.amountPaid), 0);
   const upcoming = all.filter((x) => x.status === 'pending' && x.dueDate > OWNER_TODAY);
+  const reported = all.filter((x) => x.apiStatus === 'pending_confirmation');
   const months = [...new Set(all.map((x) => x.period))].sort().reverse();
   const list = all.filter((x) => (!f.status || x.status === f.status) && (!f.prop || x.propertyId === f.prop) && (!f.month || x.period === f.month))
     .sort((a, b) => b.period.localeCompare(a.period) || a.status.localeCompare(b.status));
@@ -43,7 +44,7 @@ export function OwnerPayments() {
     <>
       <PageHead title={t('Payments', 'المدفوعات')}
         sub={t('Rent paid by tenants directly to you. These are your records — not MAKANZA revenue or commission. No payment gateway is connected.', 'الإيجار اللي السكان بيدفعوه ليك مباشرة. دي سجلاتك — مش إيرادات أو عمولة مكانزا. مفيش بوابة دفع متوصلة.')}
-        actions={<><DemoTag /><button type="button" className="btn btn-primary" onClick={() => ops.open({ k: 'payment' })}><Icon name="plus" size="sm" />{t('Record payment', 'تسجيل دفعة')}</button></>} />
+        actions={reported.length ? <button type="button" className="btn btn-primary" onClick={() => ops.open({ k: 'payment' })}><Icon name="check" size="sm" />{t(`Review reported (${reported.length})`, `راجع المتبلّغ عنه (${num(reported.length)})`)}</button> : undefined} />
       <div className="stats">
         <StatCard icon="wallet" tone="t-succ" value={money(total)} label={t('Total recorded income', 'إجمالي المسجل')} />
         <StatCard icon="chart" tone="t-cedar" value={money(month)} label={t(`Collected · ${monthName}`, `المحصل · ${monthName}`)} hint={t(`of ${money(monthDue)} due`, `من ${money(monthDue)} مستحق`)} />
@@ -71,7 +72,7 @@ export function OwnerPayments() {
               <span className="row" style={{ ['--gap' as string]: '6px' }}>{sw('var(--cedar)')}{t('Collected', 'المحصل')}</span>
               <span className="row" style={{ ['--gap' as string]: '6px' }}>{sw('var(--sand)')}{t('Due', 'المستحق')}</span>
             </div>
-          </> : <p className="muted-s">{t('Your monthly collection chart appears once you record payments.', 'رسم التحصيل الشهري هيظهر لما تسجل دفعات.')}</p>}
+          </> : <p className="muted-s">{t('Your monthly collection chart appears once payments are confirmed.', 'رسم التحصيل الشهري هيظهر لما الدفعات تتأكد.')}</p>}
         </div>
       </section>
 
@@ -79,7 +80,8 @@ export function OwnerPayments() {
         <div className="fbar">
           <select className="select" value={f.status} onChange={(e) => setF({ status: e.target.value })} aria-label={t('Status', 'الحالة')}>
             <option value="">{t('All statuses', 'كل الحالات')}</option>
-            {Object.entries(PAYMENT_STATUS).map(([k, v]) => <option key={k} value={k}>{lt(v.label)}</option>)}
+            {/* D61: partial payment is hidden (the API has none); the status stays defined for a later feature. */}
+            {Object.entries(PAYMENT_STATUS).filter(([k]) => k !== 'partially_paid').map(([k, v]) => <option key={k} value={k}>{lt(v.label)}</option>)}
           </select>
           <select className="select" value={f.prop} onChange={(e) => setF({ prop: e.target.value })} aria-label={t('Property', 'العقار')}>
             <option value="">{t('All properties', 'كل العقارات')}</option>
@@ -110,8 +112,10 @@ export function OwnerPayments() {
                     <td className="nowrap">{x.method ? lt(PAYMENT_METHOD[x.method]) : '—'}</td>
                     <td><StatusPill map={PAYMENT_STATUS} k={x.status} /></td>
                     <td className="muted-s" style={{ maxWidth: 160 }}>{x.notes ?? ''}</td>
-                    <td>{x.status !== 'paid' && (
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => ops.open({ k: 'payment', rentalId: x.rentalId, period: x.period })}><Icon name="plus" size="sm" />{t('Record', 'سجّل')}</button>
+                    <td className="nowrap">{x.apiStatus === 'pending_confirmation' && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => ops.open({ k: 'payment', rentalId: x.rentalId, period: x.period })}><Icon name="check" size="sm" />{t('Review', 'راجع')}</button>
+                    )}{x.apiStatus === 'due' && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => ops.open({ k: 'editPayment', id: x.id })}><Icon name="edit" size="sm" />{t('Edit', 'تعديل')}</button>
                     )}</td>
                   </tr>
                 );
@@ -125,8 +129,7 @@ export function OwnerPayments() {
         {list.length > 40 && <p className="muted-s" style={{ marginTop: 10 }}>{t(`Showing 40 of ${list.length}. Use the filters to narrow down.`, `عرض ٤٠ من ${num(list.length)}. استخدم الفلاتر.`)}</p>}
       </> : (
         <EmptyState title={t('No payment records yet', 'لسه مفيش سجلات دفع')}
-          body={t('Record rent your tenants pay you directly. These are your own records — MAKANZA doesn’t process payments.', 'سجّل الإيجار اللي السكان بيدفعوه ليك مباشرة. دي سجلاتك إنت — مكانزا مش بتعالج مدفوعات.')}
-          action={<button type="button" className="btn btn-primary" onClick={() => ops.open({ k: 'payment' })}><Icon name="plus" size="sm" />{t('Record payment', 'تسجيل دفعة')}</button>} />
+          body={t('Rent records appear once you record a rental. Students report the rent they pay you directly; you confirm or reject it here. MAKANZA doesn’t process payments.', 'سجلات الإيجار بتظهر لما تسجل إيجار. الطلاب بيبلّغوا بالإيجار اللي بيدفعوه ليك مباشرة، وإنت بتأكده أو ترفضه هنا. مكانزا مش بتعالج مدفوعات.')} />
       )}
       {ops.node}
     </>

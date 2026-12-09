@@ -3,19 +3,19 @@
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AMENITIES, AREAS, TYPES, UNIS, type TypeId } from '@/lib/data';
-import { PRICE_MAX, PRICE_MIN, defaultFilters, filterListings, filtersToQuery, parseFilters, type Filters, type SortKey } from '@/lib/filters';
-import { furnLabel } from '@/lib/listing';
+import { TYPES, type TypeId } from '@/lib/data';
+import { RTYPE_OF, defaultFilters, filtersToApi, filtersToQuery, parseFilters, uniApplied, type Filters, type SortKey } from '@/lib/filters';
 import { Icon } from '@/components/Icon';
 import { PropertyCard, PropertyCardSkeleton } from '@/components/ui';
 import { useApp } from '@/components/providers/AppProvider';
+import { useListingSearch, useSearchRefs } from '@/lib/api/useListings';
 import { FilterPanel } from './FilterPanel';
 import { SearchMap } from './SearchMap';
 
 type Chip = { key: string; label: string; remove: Partial<Filters> };
 const GAP = (g: string) => ({ '--gap': g }) as React.CSSProperties;
 
-/** Search results (/search and /student-housing). All filters + sort live in the URL query. */
+/** Search results (/search and /student-housing). Filters + sort live in the URL query and are applied by the API (INT-07). */
 export function SearchView({ preset }: { preset?: 'student' }) {
   const { i18n, toast } = useApp();
   const i = i18n;
@@ -25,11 +25,13 @@ export function SearchView({ preset }: { preset?: 'student' }) {
   const sp = useSearchParams();
   const qstr = sp.toString();
   const { f, sort } = useMemo(() => parseFilters(new URLSearchParams(qstr)), [qstr]);
-  const list = useMemo(() => filterListings(f, sort), [f, sort]);
+  const apiQuery = useMemo(() => filtersToApi(f, sort), [f, sort]);
+  const search = useListingSearch(apiQuery, JSON.stringify(apiQuery), i.lang);
+  const refs = useSearchRefs(i.lang);
+  const list = search.items;
 
   const [view, setView] = useState<'grid' | 'map'>('grid');
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
 
   /* ---- URL commit (reads the latest filters via a ref so debounced commits never drop newer changes) ---- */
   const latest = useRef({ f, sort });
@@ -42,16 +44,6 @@ export function SearchView({ preset }: { preset?: 'student' }) {
     [router, pathname],
   );
   const update = useCallback((patch: Partial<Filters>) => commit({ ...latest.current.f, ...patch }), [commit]);
-
-  // Skeleton flash while "loading" results after each change (as in the prototype).
-  const firstQ = useRef(qstr);
-  useEffect(() => {
-    if (qstr === firstQ.current) return;
-    firstQ.current = qstr;
-    setLoading(true);
-    const id = setTimeout(() => setLoading(false), 420);
-    return () => clearTimeout(id);
-  }, [qstr]);
 
   /* ---- debounced quick search ---- */
   const [q, setQ] = useState(f.q);
@@ -67,68 +59,47 @@ export function SearchView({ preset }: { preset?: 'student' }) {
   };
   const runQ = () => { clearTimeout(qTimer.current); update({ q: q.trim() }); };
 
-  /* ---- debounced price range ---- */
-  const [range, setRange] = useState<[number, number]>([f.min, f.max]);
-  const [priceDraft, setPriceDraft] = useState<[string, string]>([String(f.min), String(f.max)]);
-  const rTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const pending = useRef(false);
-  useEffect(() => {
-    if (pending.current) return;
-    setRange([f.min, f.max]);
-    setPriceDraft([String(f.min), String(f.max)]);
-  }, [f.min, f.max]);
-  const onRange = (k: 'min' | 'max', raw: number) => {
-    let [mn, mx] = range;
-    if (k === 'min') mn = Math.min(raw, mx - 500);
-    else mx = Math.max(raw, mn + 500);
-    setRange([mn, mx]);
-    setPriceDraft([String(mn), String(mx)]);
-    pending.current = true;
-    clearTimeout(rTimer.current);
-    rTimer.current = setTimeout(() => { pending.current = false; update({ min: mn, max: mx }); }, 250);
-  };
+  /* ---- price inputs (empty = no limit; committed on blur / Enter) ---- */
+  const str = (v: number | null) => (v == null ? '' : String(v));
+  const [priceDraft, setPriceDraft] = useState<[string, string]>([str(f.min), str(f.max)]);
+  useEffect(() => { setPriceDraft([str(f.min), str(f.max)]); }, [f.min, f.max]);
   const onPriceDraft = (k: 'min' | 'max', v: string) => setPriceDraft((d) => (k === 'min' ? [v, d[1]] : [d[0], v]));
-  const onPriceCommit = (k: 'min' | 'max') => {
-    const idx = k === 'min' ? 0 : 1;
-    const v = Math.max(PRICE_MIN, Math.min(PRICE_MAX, Number(priceDraft[idx]) || 0));
-    let [mn, mx] = range;
-    if (k === 'min') mn = v; else mx = v;
-    if (mn > mx) [mn, mx] = [mx, mn];
-    clearTimeout(rTimer.current);
-    pending.current = false;
-    setRange([mn, mx]);
-    setPriceDraft([String(mn), String(mx)]);
+  const onPriceCommit = () => {
+    const val = (x: string) => { if (x.trim() === '') return null; const n = Number(x); return Number.isFinite(n) && n >= 0 ? n : undefined; };
+    let mn = val(priceDraft[0]); let mx = val(priceDraft[1]);
+    if (mn === undefined) mn = f.min;
+    if (mx === undefined) mx = f.max;
+    if (mn != null && mx != null && mn > mx) [mn, mx] = [mx, mn];
+    setPriceDraft([str(mn), str(mx)]);
     if (mn !== f.min || mx !== f.max) update({ min: mn, max: mx });
   };
 
-  useEffect(() => () => { clearTimeout(qTimer.current); clearTimeout(rTimer.current); }, []);
+  useEffect(() => () => clearTimeout(qTimer.current), []);
 
   const resetFilters = () => {
-    clearTimeout(qTimer.current); clearTimeout(rTimer.current); pending.current = false;
+    clearTimeout(qTimer.current);
     setQ('');
     commit(defaultFilters());
     toast(t('Filters cleared', 'الفلاتر اتمسحت'), 'refresh');
   };
 
   /* ---- active filter chips ---- */
+  const uniName = (id: number) => refs.unis.find((u) => u.id === id)?.name ?? t(`University #${id}`, `جامعة #${id}`);
+  const locName = (id: number) => refs.locs.find((l) => l.id === id)?.name ?? t(`Location #${id}`, `منطقة #${id}`);
+  const amenName = (id: number) => refs.amens.find((a) => a.id === id)?.name ?? `#${id}`;
+  const typeName = (rt: Filters['rtype']) => rt === 'unit' ? lt(TYPES.apartment.name) : rt === 'bed' ? lt(TYPES.bed.name) : t('Rooms (private & shared)', 'أوض (فردي ومشترك)');
   const chips: Chip[] = [];
-  if (f.uni) chips.push({ key: 'uni', label: lt(UNIS[f.uni]), remove: { uni: '' } });
-  f.areas.forEach((a) => chips.push({ key: 'area:' + a, label: lt(AREAS[a].short), remove: { areas: f.areas.filter((x) => x !== a) } }));
-  f.types.forEach((ty) => chips.push({ key: 'type:' + ty, label: lt(TYPES[ty].name), remove: { types: f.types.filter((x) => x !== ty) } }));
-  if (f.min > PRICE_MIN || f.max < PRICE_MAX) chips.push({ key: 'price', label: `${money(f.min)} – ${money(f.max)}`, remove: { min: PRICE_MIN, max: PRICE_MAX } });
-  if (f.maxWalk) chips.push({ key: 'walk', label: t(`≤ ${f.maxWalk} min`, `≤ ${num(f.maxWalk)} دقيقة`), remove: { maxWalk: 0 } });
-  f.furnished.forEach((x) => chips.push({ key: 'furn:' + x, label: furnLabel(i, x), remove: { furnished: f.furnished.filter((y) => y !== x) } }));
-  if (f.bills) chips.push({ key: 'bills', label: t('Bills included', 'شامل الفواتير'), remove: { bills: false } });
-  if (f.privacy !== 'any') chips.push({ key: 'privacy', label: f.privacy === 'private' ? t('Private', 'خاص') : t('Shared', 'مشترك'), remove: { privacy: 'any' } });
-  if (f.date) chips.push({ key: 'date', label: t('Move-in ', 'السكن ') + fdate(f.date), remove: { date: '' } });
-  if (f.beds > 1) chips.push({ key: 'beds', label: t(`${f.beds}+ beds`, `${num(f.beds)}+ سراير`), remove: { beds: 1 } });
-  if (f.gender !== 'any') chips.push({ key: 'gender', label: f.gender === 'female' ? t('Female students', 'طالبات') : t('Male students', 'طلبة'), remove: { gender: 'any' } });
-  f.amen.forEach((a) => chips.push({ key: 'amen:' + a, label: lt(AMENITIES[a]), remove: { amen: f.amen.filter((x) => x !== a) } }));
-  if (f.verified) chips.push({ key: 'verified', label: t('Verified only', 'المتوثق بس'), remove: { verified: false } });
+  if (f.uni) chips.push({ key: 'uni', label: uniApplied(f) ? `${uniName(f.uni)} · ${t(`≤ ${f.km} km`, `≤ ${num(f.km)} كم`)}` : `${uniName(f.uni)} · ${t('choose a distance', 'اختار مسافة')}`, remove: { uni: null, km: 0 } });
+  else if (f.km) chips.push({ key: 'km', label: `${t(`≤ ${f.km} km`, `≤ ${num(f.km)} كم`)} · ${t('choose a university', 'اختار جامعة')}`, remove: { km: 0 } });
+  if (f.loc) chips.push({ key: 'loc', label: locName(f.loc), remove: { loc: null } });
+  if (f.rtype) chips.push({ key: 'type', label: typeName(f.rtype), remove: { rtype: '' } });
+  if (f.min != null || f.max != null) chips.push({ key: 'price', label: f.max == null ? `${t('From', 'من')} ${money(f.min!)}` : f.min == null ? `${t('Up to', 'لحد')} ${money(f.max)}` : `${money(f.min)} – ${money(f.max)}`, remove: { min: null, max: null } });
+  if (f.date) chips.push({ key: 'date', label: t('Available ', 'متاح ') + fdate(f.date), remove: { date: '' } });
+  f.amen.forEach((a) => chips.push({ key: 'amen:' + a, label: amenName(a), remove: { amen: f.amen.filter((x) => x !== a) } }));
   if (f.q) chips.push({ key: 'q', label: `“${f.q}”`, remove: { q: '' } });
 
-  const title = f.uni
-    ? t(`Accommodation near ${lt(UNIS[f.uni])}`, `سكن جنب ${lt(UNIS[f.uni])}`)
+  const title = uniApplied(f)
+    ? t(`Accommodation near ${uniName(f.uni!)}`, `سكن جنب ${uniName(f.uni!)}`)
     : preset === 'student' ? t('Student housing in Beni Suef', 'سكن الطلبة في بني سويف') : t('Places to stay in Beni Suef', 'أماكن للسكن في بني سويف');
 
   /* ---- mobile filter sheet: Escape, scroll lock, focus ---- */
@@ -144,27 +115,48 @@ export function SearchView({ preset }: { preset?: 'student' }) {
     return () => { document.body.style.overflow = ''; removeEventListener('keydown', onKey); trigger?.focus(); };
   }, [sheetOpen]);
 
-  const panelProps = { f, range, priceDraft, onRange, onPriceDraft, onPriceCommit, update };
+  const panelProps = { f, refs, priceDraft, onPriceDraft, onPriceCommit, update };
 
-  const results = loading ? (
+  const results = search.loading ? (
     <div className="rgrid">{Array.from({ length: 6 }, (_, k) => <PropertyCardSkeleton key={k} />)}</div>
+  ) : search.error ? (
+    <div className="empty" role="alert">
+      {search.error.status === 422 ? (<>
+        <h3 className="h3">{t('These filters can’t be searched', 'الفلاتر دي مينفعش يتبحث بيها')}</h3>
+        <p className="muted">{search.error.field() ?? search.error.message}</p>
+        <button type="button" className="btn btn-primary btn-sm" onClick={resetFilters}><Icon name="refresh" size="sm" />{t('Clear all filters', 'امسح كل الفلاتر')}</button>
+      </>) : (<>
+        <h3 className="h3">{t('We could not load places right now', 'مقدرناش نحمّل الأماكن دلوقتي')}</h3>
+        <p className="muted">{t('Check your connection and try again.', 'اتأكد من النت وجرّب تاني.')}</p>
+        <button type="button" className="btn btn-primary btn-sm" onClick={search.retry}><Icon name="refresh" size="sm" />{t('Retry', 'حاول تاني')}</button>
+      </>)}
+    </div>
   ) : !list.length ? (
     <div className="empty">
       <svg className="empty-art" viewBox="0 0 120 96" aria-hidden="true"><path d="M10 44 60 8l50 36" fill="none" stroke="#C4532D" strokeWidth="5" /><path d="M26 90V50l34 30 34-30v40" fill="none" stroke="#183A37" strokeWidth="5" /><rect x="54" y="30" width="12" height="12" fill="#E8A33D" /></svg>
       <h3 className="h3">{t('No places match these filters', 'مفيش أماكن مطابقة للفلاتر دي')}</h3>
       <p className="muted" style={{ maxWidth: 440, margin: '0 auto 20px' }}>{t('Try widening your budget, choosing another area, or removing a few filters.', 'جرب تزود الميزانية، أو تختار منطقة تانية، أو تشيل كام فلتر.')}</p>
       <div className="row wrap" style={{ justifyContent: 'center', ...GAP('8px') }}>
-        {f.max < PRICE_MAX && <button type="button" className="chip chip-sm" onClick={() => update({ max: PRICE_MAX })}><Icon name="wallet" size="xs" />{t('Raise budget', 'زوّد الميزانية')}</button>}
-        {f.types.length > 0 && <button type="button" className="chip chip-sm" onClick={() => update({ types: [] })}><Icon name="grid" size="xs" />{t('Any type', 'أي نوع')}</button>}
-        {f.verified && <button type="button" className="chip chip-sm" onClick={() => update({ verified: false })}>{t('Include unverified', 'ضيف الغير متوثق')}</button>}
+        {(f.min != null || f.max != null) && <button type="button" className="chip chip-sm" onClick={() => update({ min: null, max: null })}><Icon name="wallet" size="xs" />{t('Any price', 'أي سعر')}</button>}
+        {!!f.rtype && <button type="button" className="chip chip-sm" onClick={() => update({ rtype: '' })}><Icon name="grid" size="xs" />{t('Any type', 'أي نوع')}</button>}
         <button type="button" className="btn btn-primary btn-sm" onClick={resetFilters}><Icon name="refresh" size="sm" />{t('Clear all filters', 'امسح كل الفلاتر')}</button>
       </div>
     </div>
   ) : (
-    <div className="rgrid">{list.map((p) => <PropertyCard key={p.id} p={p} />)}</div>
+    <>
+      <div className="rgrid">{list.map((p) => <PropertyCard key={p.id} p={p} />)}</div>
+      {search.page < search.lastPage && (
+        <div style={{ textAlign: 'center', marginTop: 24 }}>
+          {search.moreError && <p role="alert" className="hint" style={{ color: 'var(--danger)' }}>{t('More places could not be loaded.', 'باقي الأماكن متحمّلتش.')}</p>}
+          <button type="button" className="btn btn-outline" onClick={search.loadMore} disabled={search.loadingMore}>
+            {search.loadingMore ? t('Loading…', 'جاري التحميل…') : search.moreError ? t('Try again', 'حاول تاني') : t(`Show more (${list.length} of ${search.total})`, `اعرض أكتر (${num(list.length)} من ${num(search.total)})`)}
+          </button>
+        </div>
+      )}
+    </>
   );
 
-  const toggleType = (k: TypeId) => update({ types: f.types.includes(k) ? f.types.filter((x) => x !== k) : [...f.types, k] });
+  const toggleType = (k: TypeId) => update({ rtype: f.rtype === RTYPE_OF[k] ? '' : RTYPE_OF[k] });
 
   return (
     <>
@@ -192,11 +184,11 @@ export function SearchView({ preset }: { preset?: 'student' }) {
         </div>
         <div className="row wrap" style={{ ...GAP('8px'), marginTop: 14 }}>
           {(Object.keys(TYPES) as TypeId[]).map((k) => (
-            <button key={k} type="button" className={`chip chip-sm ${f.types.includes(k) ? 'is-on' : ''}`} aria-pressed={f.types.includes(k)} onClick={() => toggleType(k)}>
+            <button key={k} type="button" className={`chip chip-sm ${f.rtype === RTYPE_OF[k] ? 'is-on' : ''}`} aria-pressed={f.rtype === RTYPE_OF[k]} onClick={() => toggleType(k)}>
               <Icon name={TYPES[k].icon} size="xs" />{lt(TYPES[k].name)}
             </button>
           ))}
-          <button type="button" className={`chip chip-sm ${f.verified ? 'is-on' : ''}`} aria-pressed={f.verified} onClick={() => update({ verified: !f.verified })}>
+          <button type="button" className="chip chip-sm" disabled title={t('Not available in search yet', 'لسه مش متاح في البحث')}>
             <Icon name="verified" size="xs" />{t('Verified only', 'المتوثق بس')}
           </button>
         </div>
@@ -213,12 +205,12 @@ export function SearchView({ preset }: { preset?: 'student' }) {
         <div>
           <div className="sr-tools">
             <p className="caption" aria-live="polite">
-              <b className="num" style={{ color: 'var(--cedar)', fontSize: 16 }}>{num(list.length)}</b> {t(list.length === 1 ? 'place found' : 'places found', 'مكان متاح')}
+              {search.loading ? t('Searching…', 'بندوّر…') : search.error ? '' : <><b className="num" style={{ color: 'var(--cedar)', fontSize: 16 }}>{num(search.total)}</b> {t(search.total === 1 ? 'place found' : 'places found', 'مكان متاح')}</>}
             </p>
             <div className="row" style={GAP('8px')}>
               <label className="sr-only" htmlFor="sortSel">{t('Sort by', 'ترتيب حسب')}</label>
               <select className="select" id="sortSel" value={sort} onChange={(e) => commit(f, e.target.value as SortKey)} style={{ minHeight: 44, width: 'auto', paddingTop: 8, paddingBottom: 8 }}>
-                {([['rec', t('Recommended', 'المقترح')], ['pop', t('Most requested', 'الأكثر طلباً')], ['low', t('Lowest price', 'الأقل سعراً')], ['high', t('Highest price', 'الأعلى سعراً')], ['near', t('Nearest to university', 'الأقرب للجامعة')], ['recent', t('Recently added', 'المضاف حديثاً')]] as const).map(([v, l]) => (
+                {([['rec', t('Featured first', 'المميز الأول')], ['low', t('Lowest price', 'الأقل سعراً')], ['high', t('Highest price', 'الأعلى سعراً')], ['recent', t('Recently added', 'المضاف حديثاً')]] as const).map(([v, l]) => (
                   <option key={v} value={v}>{l}</option>
                 ))}
               </select>
@@ -241,7 +233,7 @@ export function SearchView({ preset }: { preset?: 'student' }) {
             {chips.length > 1 && <button type="button" className="link" onClick={resetFilters} style={{ fontSize: 13.5, minHeight: 34 }}>{t('Clear all', 'امسح الكل')}</button>}
           </div>
           <div className={view === 'map' ? 'map-split' : ''}>
-            <div aria-busy={loading}>{results}</div>
+            <div aria-busy={search.loading}>{results}</div>
             {view === 'map' && <SearchMap list={list} />}
           </div>
         </div>
@@ -258,7 +250,7 @@ export function SearchView({ preset }: { preset?: 'student' }) {
           <div className="sheet-body"><FilterPanel {...panelProps} idp="fm-" /></div>
           <div className="sheet-foot">
             <button type="button" className="btn btn-ghost" onClick={resetFilters}>{t('Clear all', 'امسح الكل')}</button>
-            <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={() => setSheetOpen(false)}>{t(`Show ${list.length} places`, `اعرض ${num(list.length)} مكان`)}</button>
+            <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={() => setSheetOpen(false)}>{search.loading ? t('Searching…', 'بندوّر…') : t(`Show ${search.total} places`, `اعرض ${num(search.total)} مكان`)}</button>
           </div>
         </div>
       </div>

@@ -1,9 +1,10 @@
 'use client';
 
-/* Property photo manager (design p-wizard.js photoManager + phMove/phCover/phDel + drag & drop + simulateUpload).
-   Uploads are local previews only (FileReader) with a fake progress bar; keep the {id, src, progress} shape
-   when replacing with real storage uploads. */
-import { useEffect, useRef, useState } from 'react';
+/* Property photo manager (design p-wizard.js photoManager): upload, reorder, cover, alt text and removal,
+   all through `/landlord/properties/{id}/images` (INT-08). The server re-encodes and validates every image. */
+import { IMAGE_MAX_PER_PROPERTY, IMAGE_MAX_PER_UPLOAD, checkImageFiles, deleteImage, reorderImages, setCoverImage, updateImageAlt, uploadImages } from '@/lib/api/owner';
+import { ApiError } from '@/lib/api/client';
+import { useState } from 'react';
 import { OWNER_TODAY } from '@/lib/owner/api';
 import type { OwnerProperty, Photo } from '@/lib/owner/types';
 import { Icon } from '@/components/Icon';
@@ -18,8 +19,9 @@ export function PhotoManager({ p }: { p: OwnerProperty }) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const [dropOver, setDropOver] = useState(false);
-  const timers = useRef<ReturnType<typeof setInterval>[]>([]);
-  useEffect(() => () => timers.current.forEach(clearInterval), []);
+  const [altFor, setAltFor] = useState<string | null>(null);
+  const [altDraft, setAltDraft] = useState('');
+  const [altBusy, setAltBusy] = useState(false);
 
   const list = p.photos;
   const coverId = p.coverPhotoId;
@@ -29,9 +31,13 @@ export function PhotoManager({ p }: { p: OwnerProperty }) {
   const move = (id: string, v: number) => {
     const i = list.findIndex((x) => x.id === id), j = i + v * (isAr ? -1 : 1);
     if (j < 0 || j >= list.length) return;
-    const l = list.slice(); [l[i], l[j]] = [l[j], l[i]]; setList(l);
+    const l = list.slice(); [l[i], l[j]] = [l[j], l[i]]; setList(l); saveOrder(l);
   };
-  const cover = (id: string) => { setCover(id); toast(t('Cover photo updated', 'صورة الغلاف اتغيرت'), 'star'); };
+  const pid = Number(p.id);
+  const apiErr = (e: unknown) => toast(e instanceof ApiError ? e.field() ?? e.message : t('Could not update the photos', 'مقدرناش نحدّث الصور'), 'alert');
+  /** Persist the current order (`PUT …/images/order` needs every image id). */
+  const saveOrder = (l: Photo[]) => { if (l.every((x) => /^\d+$/.test(x.id))) actions.remote(reorderImages(pid, l.map((x) => Number(x.id)))).catch(apiErr); };
+  const cover = (id: string) => { setCover(id); actions.remote(setCoverImage(pid, Number(id))).then(() => toast(t('Cover photo updated', 'صورة الغلاف اتغيرت'), 'star'), apiErr); };
   const del = (id: string) => {
     const l = list.filter((x) => x.id !== id);
     actions.mutate((d) => {
@@ -39,39 +45,37 @@ export function PhotoManager({ p }: { p: OwnerProperty }) {
       x.photos = l; x.updatedAt = OWNER_TODAY;
       if (x.coverPhotoId === id) x.coverPhotoId = l[0]?.id;
     });
-    toast(t('Photo removed', 'الصورة اتشالت'), 'trash');
+    actions.remote(deleteImage(pid, Number(id))).then(() => toast(t('Photo removed', 'الصورة اتشالت'), 'trash'), apiErr);
   };
   const reorder = (from: string, to: string) => {
     const l = list.slice(); const a = l.findIndex((x) => x.id === from), b = l.findIndex((x) => x.id === to);
     if (a < 0 || b < 0) return;
-    const [m] = l.splice(a, 1); l.splice(b, 0, m); setList(l);
+    const [m] = l.splice(a, 1); l.splice(b, 0, m); setList(l); saveOrder(l);
   };
 
+  /** Upload to `POST /landlord/properties/{id}/images` (re-encoded and validated by the backend). */
   const upload = (files: FileList | null) => {
-    if (!files) return;
-    [...files].filter((f) => f.type.startsWith('image/')).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const ph: Photo = { id: `ph-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, src: String(reader.result), progress: 0 };
-        setPending((s) => [...s, ph]);
-        let prog = 0;
-        const tm = setInterval(() => {
-          prog = Math.min(100, prog + 8 + Math.random() * 18);
-          if (prog >= 100) {
-            clearInterval(tm);
-            setPending((s) => s.filter((x) => x.id !== ph.id));
-            actions.mutate((d) => {
-              const x = d.properties.find((q) => q.id === p.id); if (!x) return;
-              x.photos = [...x.photos, { id: ph.id, src: ph.src }]; x.updatedAt = OWNER_TODAY;
-              if (!x.coverPhotoId) x.coverPhotoId = ph.id;
-            });
-            toast(t('Photo uploaded (stored locally for this demo)', 'الصورة اترفعت (محفوظة محلياً للتجربة)'), 'image');
-          } else setPending((s) => s.map((x) => (x.id === ph.id ? { ...x, progress: prog } : x)));
-        }, 180);
-        timers.current.push(tm);
-      };
-      reader.readAsDataURL(file);
-    });
+    if (!files?.length) return;
+    const { ok, rejected } = checkImageFiles(files);
+    if (rejected) toast(t(`${rejected} file(s) skipped — use JPG, PNG or WebP up to 5 MB`, `${num(rejected)} ملف اتشال — استخدم JPG أو PNG أو WebP لحد ٥ ميجا`), 'alert');
+    if (!ok.length) return;
+    const imgs = ok.slice(0, IMAGE_MAX_PER_UPLOAD);
+    if (ok.length > imgs.length) toast(t(`Only ${IMAGE_MAX_PER_UPLOAD} photos can be uploaded at once — the rest were skipped`, `ينفع ترفع ${num(IMAGE_MAX_PER_UPLOAD)} صورة بس في المرة — الباقي اتشال`), 'alert');
+    const ph: Photo = { id: `up-${Date.now().toString(36)}`, src: URL.createObjectURL(imgs[0]), progress: 50 };
+    setPending((s) => [...s, ph]);
+    actions.remote(uploadImages(pid, imgs))
+      .then(() => toast(t(imgs.length === 1 ? 'Photo uploaded' : `${imgs.length} photos uploaded`, imgs.length === 1 ? 'الصورة اترفعت' : `${num(imgs.length)} صور اترفعت`), 'image'), apiErr)
+      .finally(() => { setPending((s) => s.filter((x) => x.id !== ph.id)); URL.revokeObjectURL(ph.src); });
+  };
+
+  /** Alt text (`PATCH …/images/{id}`), shown to screen-reader users on the listing. */
+  const openAlt = (ph: Photo) => { setAltFor(ph.id); setAltDraft(ph.alt ?? ''); };
+  const saveAlt = () => {
+    if (!altFor) return;
+    setAltBusy(true);
+    actions.remote(updateImageAlt(pid, Number(altFor), altDraft))
+      .then(() => { setAltFor(null); toast(t('Photo description saved', 'وصف الصورة اتحفظ'), 'check'); }, apiErr)
+      .finally(() => setAltBusy(false));
   };
 
   const all = [...list, ...pending];
@@ -83,9 +87,9 @@ export function PhotoManager({ p }: { p: OwnerProperty }) {
         onDragLeave={() => setDropOver(false)}
         onDrop={(e) => { setDropOver(false); if (e.dataTransfer.files.length) { e.preventDefault(); upload(e.dataTransfer.files); } }}
       >
-        <input type="file" accept="image/*" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
+        <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
         <Icon name="upload" /><b style={{ color: 'var(--cedar)' }}>{t('Drop photos here or click to upload', 'اسحب الصور هنا أو دوس للرفع')}</b>
-        <span className="muted-s">{t('JPG or PNG · up to 10 MB each · at least one photo per room recommended', 'JPG أو PNG · لحد ١٠ ميجا للصورة · يفضل صورة لكل أوضة')}</span>
+        <span className="muted-s">{t(`JPG, PNG or WebP · up to 5 MB each · at least 800×600 · up to ${IMAGE_MAX_PER_PROPERTY} photos per property`, `JPG أو PNG أو WebP · لحد ٥ ميجا للصورة · ٨٠٠×٦٠٠ على الأقل · لحد ${num(IMAGE_MAX_PER_PROPERTY)} صورة للعقار`)}</span>
         <span className="btn btn-outline btn-sm" style={{ pointerEvents: 'none' }}><Icon name="image" size="sm" />{t('Choose files', 'اختار صور')}</span>
       </label>
       {all.length ? (
@@ -106,7 +110,7 @@ export function PhotoManager({ p }: { p: OwnerProperty }) {
                 onDragEnd={() => { setDragId(null); setOverId(null); }}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={ph.src} alt="" />
+                <img src={ph.src} alt={ph.alt ?? ''} />
                 <span className="num-b num">{num(i + 1)}</span>
                 {ph.id === coverId && <span className="badge badge-verified cover-b"><Icon name="star" />{t('Cover', 'الغلاف')}</span>}
                 {busy ? (
@@ -116,6 +120,7 @@ export function PhotoManager({ p }: { p: OwnerProperty }) {
                     <button type="button" onClick={() => move(ph.id, -1)} aria-label={t('Move earlier', 'قدّم')} disabled={i === 0}><Icon name="arrowL" /></button>
                     <button type="button" onClick={() => move(ph.id, 1)} aria-label={t('Move later', 'أخّر')} disabled={i >= list.length - 1}><Icon name="arrowR" /></button>
                     <button type="button" onClick={() => cover(ph.id)} aria-label={t('Set as cover', 'اجعلها غلاف')} title={t('Set as cover', 'اجعلها غلاف')}><Icon name="star" /></button>
+                    <button type="button" onClick={() => openAlt(ph)} aria-label={t('Photo description', 'وصف الصورة')} title={ph.alt ? ph.alt : t('Add a description', 'ضيف وصف')}><Icon name="edit" /></button>
                     <button type="button" onClick={() => del(ph.id)} aria-label={t('Remove', 'شيل')} style={{ color: 'var(--rust)' }}><Icon name="trash" /></button>
                   </div>
                 )}
@@ -124,6 +129,18 @@ export function PhotoManager({ p }: { p: OwnerProperty }) {
           })}
         </div>
       ) : <p className="muted-s">{t('No photos yet.', 'لسه مفيش صور.')}</p>}
+      {altFor && list.some((x) => x.id === altFor) && (
+        <form className="stack" style={{ ['--gap' as string]: '8px' }} onSubmit={(e) => { e.preventDefault(); saveAlt(); }}>
+          <label htmlFor="ph-alt"><b>{t(`Description of photo ${list.findIndex((x) => x.id === altFor) + 1}`, `وصف الصورة ${num(list.findIndex((x) => x.id === altFor) + 1)}`)}</b></label>
+          <input id="ph-alt" className="input" maxLength={190} value={altDraft} autoFocus onChange={(e) => setAltDraft(e.target.value)}
+            placeholder={t('e.g. Bright bedroom with a desk by the window', 'مثلاً: أوضة نوم منورة فيها مكتب جنب الشباك')} />
+          <span className="muted-s">{t('Read aloud to blind and low-vision visitors. Leave empty to remove it.', 'بيتقري للزوار المكفوفين وضعاف النظر. سيبه فاضي عشان تشيله.')}</span>
+          <div className="row" style={{ ['--gap' as string]: '8px' }}>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={altBusy}>{altBusy ? t('Saving…', 'جاري الحفظ…') : t('Save', 'احفظ')}</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAltFor(null)} disabled={altBusy}>{t('Cancel', 'إلغاء')}</button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

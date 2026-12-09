@@ -8,9 +8,9 @@ import { L, type LText } from '@/lib/i18n';
 import { byId, LISTINGS } from '@/lib/data';
 import type { DemoState, Payment, PortalDB, PortalRequest, Property, Rental, RoommateView } from './types';
 
-/** "Today" for the demo dataset (design B2). */
-export const PORTAL_TODAY = '2026-11-26';
-export const PORTAL_NOW = new Date('2026-11-26T14:00:00');
+/** Today (YYYY-MM-DD). */
+export const PORTAL_TODAY = new Date().toISOString().slice(0, 10);
+export const PORTAL_NOW = new Date();
 
 const TYPE_FROM_LISTING: Record<string, string> = { private: 'private_rooms', shared: 'shared_rooms', bed: 'shared_beds', apartment: 'full_apartment' };
 const AREA_FROM_LISTING: Record<string, string> = { bsu: 'bsu', nahda: 'new-beni-suef', downtown: 'downtown', corniche: 'corniche' };
@@ -69,7 +69,12 @@ export function createApi(db: PortalDB, demo: DemoState) {
       return db.requests.filter((r) => demo !== 'none' || !r.rentalLink).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
     },
     request: (id: string) => api.requests().find((r) => r.id === id) ?? null,
-    canCancel: (r: PortalRequest) => r.status === 'new' || r.status === 'under_review',
+    /** API rule: a booking can be cancelled while pending or accepted; a viewing while proposed or confirmed. */
+    canCancel: (r: PortalRequest) => r.apiStatus
+      ? (r.kind === 'booking' ? ['pending', 'accepted'] : ['proposed', 'confirmed']).includes(r.apiStatus)
+      : r.status === 'new' || r.status === 'under_review',
+    /** A viewing the owner proposed: only the student (the other party) can confirm it. */
+    canConfirm: (r: PortalRequest) => r.kind === 'viewing' && r.apiStatus === 'proposed' && r.proposedByMe === false,
     maintenance() {
       const ids = new Set(api.rentals().map((r) => r.id));
       return db.maintenance.filter((m) => ids.has(m.rentalId)).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
@@ -85,7 +90,8 @@ export function createApi(db: PortalDB, demo: DemoState) {
         .filter((n) => demo === 'active' || (demo === 'none' ? n.cat === 'system' : !['rent_reminder', 'owner_message'].includes(n.cat) && resolves(n.link)))
         .sort((a, b) => b.at.localeCompare(a.at));
     },
-    unreadCount: () => api.notifications().filter((n) => !n.read).length,
+    /** Server unread count (all pages) when known; otherwise counted from the loaded list. */
+    unreadCount: () => db.notifMeta?.unread ?? api.notifications().filter((n) => !n.read).length,
   };
   return api;
 }

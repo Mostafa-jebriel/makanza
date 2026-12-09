@@ -3,6 +3,10 @@
 /* Rooms & beds management (design p-properties.js roomsTab/roomModal/saveRoom + main.js delRoom/addBed/delBed,
    bed status/price changes). Property → Room → Bed. Occupied and reserved beds are controlled by rental
    records, so they can't be edited or deleted here. */
+import { archiveBed, archiveRoom, createBed, createRoom, updateListing, updateRoom } from '@/lib/api/owner';
+import { EDITABLE_LISTING } from './usePropActions';
+import { ids } from '@/lib/owner/sync';
+import { ApiError } from '@/lib/api/client';
 import { useCallback, useState } from 'react';
 import { BED_STATUS, FURNISHING, ROOM_TYPE } from '@/lib/portal/labels';
 import { OWNER_TODAY } from '@/lib/owner/api';
@@ -22,13 +26,18 @@ export function RoomsTab({ p }: { p: OwnerProperty }) {
   const [modal, setModal] = useState<{ rid?: string } | null>(null);
   const closeModal = useCallback(() => setModal(null), []);
   const rooms = api.roomsOf(p.id);
+  const apiErr = (e: unknown) => toast(e instanceof ApiError ? e.field() ?? e.message : t('Could not save the change', 'مقدرناش نحفظ التعديل'), 'alert');
   const touch = (d: { properties: OwnerProperty[] }) => { const x = d.properties.find((q) => q.id === p.id); if (x) x.updatedAt = OWNER_TODAY; };
 
   const delRoom = (r: Room) => {
     if (api.bedsOfRoom(r.id).some(isLocked)) { toast(t('This room has occupied or reserved beds', 'الأوضة فيها سراير مشغولة أو محجوزة'), 'alert'); return; }
     confirm({
       title: t('Delete this room?', 'تمسح الأوضة؟'), body: t('The room and its beds will be removed.', 'الأوضة وسراريرها هيتشالوا.'), label: t('Delete', 'امسح'), danger: true,
-      onOk: () => { actions.mutate((d) => { d.beds = d.beds.filter((x) => x.roomId !== r.id); d.rooms = d.rooms.filter((x) => x.id !== r.id); }); toast(t('Room deleted', 'الأوضة اتمسحت')); },
+      onOk: () => {
+        actions.mutate((d) => { d.beds = d.beds.filter((x) => x.roomId !== r.id); d.rooms = d.rooms.filter((x) => x.id !== r.id); });
+        // Rooms are archived on the API (blocked while a listing or rental is open).
+        actions.remote(archiveRoom(ids.num(r.id))).then(() => toast(t('Room removed', 'الأوضة اتشالت')), apiErr);
+      },
     });
   };
   const addBed = (r: Room) => {
@@ -39,22 +48,34 @@ export function RoomsTab({ p }: { p: OwnerProperty }) {
         monthlyPrice: p.pricing.mode === 'per_property' ? 0 : (bs[0]?.monthlyPrice || r.monthlyPrice || 2000), status: 'available' });
       rm.capacity = Math.max(rm.capacity, bs.length + 1);
     });
-    toast(t('Bed added', 'السرير اتضاف'));
+    const label = `${stripRoom(lt(r.name))}-${api.bedsOfRoom(r.id).length + 1}`;
+    actions.remote(createBed(ids.num(r.id), label)).then(() => toast(t('Bed added — create a listing for it to offer it', 'السرير اتضاف — اعمله إعلان عشان يتعرض')), apiErr);
   };
   const delBed = (b: Bed) => confirm({
     title: t('Remove this bed?', 'تشيل السرير؟'), body: t('It will no longer be offered to students.', 'مش هيتعرض للطلبة تاني.'), label: t('Remove', 'شيل'), danger: true,
-    onOk: () => { actions.mutate((d) => { d.beds = d.beds.filter((x) => x.id !== b.id); }); toast(t('Bed removed', 'السرير اتشال')); },
+    onOk: () => {
+      actions.mutate((d) => { d.beds = d.beds.filter((x) => x.id !== b.id); });
+      if (/^b\d+$/.test(b.id)) actions.remote(archiveBed(ids.num(b.id))).then(() => toast(t('Bed removed', 'السرير اتشال')), apiErr);
+    },
   });
   const setStatus = (b: Bed, s: BedStatus) => {
     actions.mutate((d) => { const x = d.beds.find((q) => q.id === b.id); if (x) x.status = s; touch(d); });
-    toast(t('Bed status updated', 'حالة السرير اتحدثت'));
+    // Beds have no status field on the API (occupancy comes from rentals): the change is not stored.
+    toast(t('Shown on this screen only — bed occupancy comes from rentals and is not stored', 'ظاهر في الشاشة دي بس — إشغال السرير بييجي من الإيجارات ومش بيتحفظ'), 'info');
   };
   const setPrice = (b: Bed, el: HTMLInputElement) => {
     const v = +el.value;
     if (v === b.monthlyPrice) return;
     if (!(v > 0)) { el.value = String(b.monthlyPrice); toast(t('Enter a price above 0', 'اكتب سعر أكبر من صفر'), 'alert'); return; }
+    // The price lives on the bed's (or room's) listing.
+    const lst = (p.listings as { id: number; status: string; rentable: { type: string; id: number } }[] | undefined) ?? [];
+    const roomBed = b.id.startsWith('rb'), n = ids.num(b.id);
+    const l = lst.find((x) => x.status !== 'archived' && (roomBed ? x.rentable.type === 'room' && x.rentable.id === n : x.rentable.type === 'bed' && x.rentable.id === n));
+    // No listing → nothing can store the price: restore the field instead of pretending it was saved (INT-10).
+    if (!l) { el.value = String(b.monthlyPrice); toast(t('Not saved — this bed has no listing yet, and the price is stored on its listing', 'متحفظش — السرير ده لسه مالوش إعلان، والسعر بيتحفظ على الإعلان'), 'info'); return; }
+    if (!EDITABLE_LISTING.includes(l.status)) { void actions.reload(); toast(t('This listing is under review — its price can’t change until the review ends', 'الإعلان ده تحت المراجعة — سعره مش هيتغير لحد ما المراجعة تخلص'), 'alert'); return; }
     actions.mutate((d) => { const x = d.beds.find((q) => q.id === b.id); if (x) x.monthlyPrice = v; });
-    toast(t('Bed price saved', 'سعر السرير اتحفظ'));
+    actions.remote(updateListing(l.id, { price_amount: String(v) })).then(() => toast(t('Bed price saved', 'سعر السرير اتحفظ')), apiErr);
   };
 
   const addRoomBtn = (sm: boolean) => (
@@ -163,9 +184,30 @@ function RoomModal({ p, rid, onClose }: { p: OwnerProperty; rid?: string; onClos
     fake(() => {
       const name = { en: f.name.trim(), ar: f.name.trim() };
       const price = +f.price || 0;
+      let call = null as Promise<unknown> | null; // API call for the room; the success message waits for it
+      let priceNote = '';
       actions.mutate((d, { uid }) => {
         const base = { name, type: f.type, capacity: cap, monthlyPrice: price, furnishing: f.furnishing, bathroom: f.bathroom, description: { en: f.desc, ar: f.desc } };
-        if (rid) { const x = d.rooms.find((q) => q.id === rid); if (x) Object.assign(x, base); }
+        const FURN_API: Record<string, string> = { furnished: 'furnished', semi_furnished: 'partially_furnished', unfurnished: 'unfurnished' };
+        if (rid) {
+          const x = d.rooms.find((q) => q.id === rid); if (x) Object.assign(x, base);
+          if (/^r\d+$/.test(rid)) {
+            // API room: name, capacity, furnishing and description → PATCH /landlord/rooms/{id}; the price lives on the room's listing.
+            // Room type and bathroom have no API field (the type follows the capacity).
+            const lst = (p.listings as { id: number; status: string; rentable: { type: string; id: number } }[] | undefined) ?? [];
+            const l = lst.find((y) => y.rentable.type === 'room' && y.rentable.id === ids.num(rid) && y.status !== 'archived');
+            const priceChanged = !!r && price > 0 && price !== r.monthlyPrice;
+            if (priceChanged && l && !EDITABLE_LISTING.includes(l.status)) priceNote = t('The price was not changed: the listing is under review.', 'السعر متغيرش: الإعلان تحت المراجعة.');
+            call = actions.remote(updateRoom(ids.num(rid), { name: f.name.trim(), capacity: cap, furnishing: FURN_API[f.furnishing] ?? null, description: f.desc || null })
+              .then(() => (priceChanged && l && EDITABLE_LISTING.includes(l.status) ? updateListing(l.id, { price_amount: String(price) }) : undefined)));
+          }
+        }
+        else if (p.unitId) {
+          // New room (+ its beds) on the property's unit.
+          const unitId = p.unitId as number;
+          call = actions.remote(createRoom(unitId, { name: f.name.trim(), capacity: cap, furnishing: FURN_API[f.furnishing] ?? 'furnished', description: f.desc || null })
+            .then(async (room) => { for (let i = 1; i <= cap; i++) await createBed(room.id, `${stripRoom(f.name.trim())}-${i}`); }));
+        }
         else {
           const newId = uid('room');
           d.rooms.push({ id: newId, propertyId: p.id, ...base, photos: [] });
@@ -174,7 +216,10 @@ function RoomModal({ p, rid, onClose }: { p: OwnerProperty; rid?: string; onClos
         const x = d.properties.find((q) => q.id === p.id); if (x) x.updatedAt = OWNER_TODAY;
       });
       onClose();
-      toast(rid ? t('Room updated', 'الأوضة اتحدثت') : t('Room added with its beds', 'الأوضة اتضافت بالسراير'));
+      const done = rid ? t('Room updated', 'الأوضة اتحدثت') : t('Room added with its beds', 'الأوضة اتضافت بالسراير');
+      if (call) call.then(() => toast(priceNote ? `${done} — ${priceNote}` : done, priceNote ? 'info' : 'check'),
+        (e: unknown) => toast(e instanceof ApiError ? e.field() ?? e.message : rid ? t('Could not update the room', 'مقدرناش نحدّث الأوضة') : t('Could not add the room', 'مقدرناش نضيف الأوضة'), 'alert'));
+      else toast(done);
     });
   };
 
@@ -202,7 +247,7 @@ function RoomModal({ p, rid, onClose }: { p: OwnerProperty; rid?: string; onClos
               {Object.entries(FURNISHING).map(([k, v]) => <option key={k} value={k}>{lt(v)}</option>)}
             </select>
           </Field>
-          <Field label={t('Bathroom', 'الحمام')} htmlFor="rm-bath">
+          <Field label={t('Bathroom', 'الحمام')} htmlFor="rm-bath" hint={t('Not stored by MAKANZA yet.', 'لسه مكانزا مش بتحفظه.')}>
             <select className="select" id="rm-bath" value={f.bathroom} onChange={set('bathroom')}>
               <option value="shared">{t('Shared', 'مشترك')}</option>
               <option value="private">{t('Private', 'خاص')}</option>

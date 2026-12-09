@@ -127,7 +127,7 @@ function RevenueInner() {
   return <>
     <PageHead title={title}
       sub={t('MAKANZA’s platform income. Revenue = commissions actually collected. Rent between students and owners is never counted here.', 'دخل منصة مكانزا. الإيرادات = العمولات المحصّلة فعلاً. الإيجار بين الطلاب والملاك عمره ما بيتحسب هنا.')}
-      actions={<Link href={p('settings')} className="btn btn-ghost btn-sm"><Icon name="gear" size="sm" />{t('Commission model', 'نموذج العمولة')}</Link>} />
+      actions={<><MockTag /><Link href={p('settings')} className="btn btn-ghost btn-sm"><Icon name="gear" size="sm" />{t('Commission model', 'نموذج العمولة')}</Link></>} />
     <div className="rule-b"><Icon name="info" /><div>
       <b>{t('Demo commission model:', 'نموذج العمولة التجريبي:')}</b>{' '}
       {t(`${fmt.pct(s.rate)} of the first month’s rent, charged once per confirmed rental record, due ${s.dueDays} days after the record is created. The real model isn’t defined in the roadmap yet — change it in Settings.`,

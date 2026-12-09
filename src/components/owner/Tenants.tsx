@@ -89,7 +89,7 @@ export function Tenants() {
                   <td><StatusPill map={RENTAL_STATUS} k={r.status} /></td>
                   <td>
                     <button type="button" className="btn btn-ghost btn-sm" disabled={r.status === 'cancelled' || r.status === 'completed' || !s} aria-label={t('Contact', 'تواصل')}
-                      onClick={(e) => { e.stopPropagation(); if (s) ops.open({ k: 'contact', sid: s.id }); }}><Icon name="chat" size="sm" /></button>
+                      onClick={(e) => { e.stopPropagation(); if (s) ops.open({ k: 'contact', sid: s.id }); }}><Icon name="phone" size="sm" /></button>
                   </td>
                 </tr>
               );

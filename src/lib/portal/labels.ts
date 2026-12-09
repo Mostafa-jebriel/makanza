@@ -25,14 +25,26 @@ export const REQUEST_STATUS: Record<string, StatusDef> = {
   accepted: { label: L("Accepted", "مقبول"), tone: "success" },
   rejected: { label: L("Rejected", "مرفوض"), tone: "danger" },
   cancelled: { label: L("Cancelled", "ملغي"), tone: "muted" },
-  expired: { label: L("Expired", "منتهي"), tone: "muted" }
+  expired: { label: L("Expired", "منتهي"), tone: "muted" },
+  completed: { label: L("Completed", "اكتمل"), tone: "success" },
+  no_show: { label: L("No-show", "محضرش"), tone: "muted" }
 };
 export const REQUEST_KIND: Record<string, LText> = { viewing: L("Viewing Request", "طلب معاينة"), booking: L("Booking Request", "طلب حجز") };
 export const RENTAL_STATUS: Record<string, StatusDef> = {
   upcoming: { label: L("Upcoming", "قادم"), tone: "info" },
   active: { label: L("Active", "نشط"), tone: "success" },
-  completed: { label: L("Completed", "منتهي"), tone: "muted" },
+  /** API status `ended` (mapped to this key by the portal sync). */
+  completed: { label: L("Ended", "منتهي"), tone: "muted" },
   cancelled: { label: L("Cancelled", "ملغي"), tone: "danger" }
+};
+/** Rental cancel `reason_code` values (owner decision D63). Students do not get `owner_cancelled`. */
+export const RENTAL_CANCEL_REASON: Record<string, LText> = {
+  changed_plans: L("My plans changed", "خططي اتغيرت"),
+  found_other_place: L("Found another place", "لقيت مكان تاني"),
+  financial: L("Financial reasons", "أسباب مادية"),
+  property_issue: L("Problem with the property", "مشكلة في العقار"),
+  owner_cancelled: L("Cancelled by the owner", "المالك ألغاه"),
+  other: L("Other", "سبب تاني")
 };
 export const PAYMENT_STATUS: Record<string, StatusDef> = {
   paid: { label: L("Paid", "مدفوع"), tone: "success" },
@@ -101,3 +113,10 @@ export const NOTIF_CATEGORY: Record<string, LText> = {
   system: L("System", "النظام")
 };
 
+/** Refund statuses (`RefundStatus` enum, D34: "processed" = MAKANZA staff recorded the refund). */
+export const REFUND_STATUS: Record<string, StatusDef> = {
+  requested: { label: L("Requested", "مطلوب"), tone: "warning" },
+  approved: { label: L("Approved", "اتوافق عليه"), tone: "info" },
+  rejected: { label: L("Rejected", "مرفوض"), tone: "danger" },
+  processed: { label: L("Refunded", "اترجّع"), tone: "success" }
+};

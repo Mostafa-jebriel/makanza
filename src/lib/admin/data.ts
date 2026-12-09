@@ -338,7 +338,7 @@ export function createAdminDB(): AdminDB {
   // role → sections it may open (Founder always has everything; editable in Admins & Permissions) — from a-shell.js
   DB.perms = {
     ops:['overview','analytics','users','owners','students','properties','requests','rentals','maintenance','complaints','notifications','locations'],
-    review:['overview','properties','owners','reviews','locations','content'],
+    review:['overview','properties','owners','reviews','reports','locations','content'],
     support:['overview','users','students','owners','requests','maintenance','reviews','complaints','notifications'],
     finance:['overview','analytics','rentals','payments','revenue','owners','logs'],
   };

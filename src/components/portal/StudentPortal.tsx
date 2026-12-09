@@ -17,6 +17,7 @@ import { Logo } from '@/components/Logo';
 import { useApp } from '@/components/providers/AppProvider';
 import { useLangSwitch, useRoute } from '@/components/layout/Chrome';
 import { RoleGate } from '@/components/dashboard/RoleGate';
+import { LoadState } from '@/components/dashboard/LoadState';
 import { useSignOut } from '@/components/account/useSignOut';
 import { Avatar, Menu, Overlay, type OverlayProps } from './ui';
 import '@/styles/portal.css';
@@ -43,7 +44,8 @@ export function usePortal() {
 
 const DEMO_STATES: Record<DemoState, [string, string]> = { active: ['Active rental', 'إيجار حالي'], previous: ['Previous rentals only', 'إيجارات سابقة بس'], none: ['No rentals yet', 'مفيش إيجارات'] };
 /** QA switch for the three rental cases — development builds only. */
-const SHOW_DEMO_SWITCH = process.env.NODE_ENV !== 'production' || process.env.NEXT_PUBLIC_SHOW_TEST_ACCOUNTS === '1';
+// The portal now shows live API data, so the demo-state switch is off.
+const SHOW_DEMO_SWITCH = false;
 
 export function StudentPortalShell({ children }: { children: ReactNode }) {
   const { i18n, hydrated, user } = useApp();
@@ -106,9 +108,11 @@ function Shell({ portal, user, i18n, route, children }: { portal: StudentPortal;
     ['payments', 'wallet', t('My Rent & Payments', 'الإيجار والمدفوعات')],
     ['rental-history', 'doc', t('My Rental History', 'سجل الإيجارات')],
     ['requests', 'inbox', t('My Requests', 'طلباتي')],
+    ['messages', 'chat', t('Messages', 'الرسايل')],
     ['saved', 'heart', t('Saved places', 'الأماكن المحفوظة')],
     ['maintenance', 'wrench', t('Maintenance', 'الصيانة')],
     ['notifications', 'bell', t('Notifications', 'الإشعارات')],
+    ['support', 'help', t('Help & support', 'المساعدة والدعم')],
     ['profile', 'user', t('My Profile', 'ملفي')],
     ['settings', 'gear', t('Settings', 'الإعدادات')],
   ];
@@ -148,7 +152,7 @@ function Shell({ portal, user, i18n, route, children }: { portal: StudentPortal;
           <Link href={p('profile')} className="sb-me" title={name}>
             <Avatar initials={db.student.initials} size={44} photo={db.student.photo} />
             <span className="sb-me-t">
-              <b>{name}</b><small>{lt(UNIVERSITY[db.student.university])}</small>
+              <b>{name}</b><small>{db.student.profile?.universityName || lt(UNIVERSITY[db.student.university])}</small>
               <i className={`sb-st ${active ? 'on' : ''}`}>{active ? t('Active rental', 'إيجار حالي') : t('No active rental', 'مفيش إيجار حالي')}</i>
             </span>
           </Link>
@@ -216,7 +220,7 @@ function Shell({ portal, user, i18n, route, children }: { portal: StudentPortal;
               </div>
             </div>
           </header>
-          <div className="page" id="page">{children}</div>
+          <div className="page" id="page"><LoadState loading={portal.loading} loaded={portal.loaded} error={portal.error} errorCode={portal.errorCode} failures={portal.failures} onRetry={() => void actions.reload()}>{children}</LoadState></div>
         </div>
 
         {SHOW_DEMO_SWITCH && (

@@ -10,6 +10,7 @@ import { useRouter } from 'next/navigation';
 import type { KeyboardEvent } from 'react';
 import { AREA, BED_STATUS, PROPERTY_STATUS, REQUEST_KIND, REQUEST_STATUS } from '@/lib/portal/labels';
 import { OWNER_TODAY, spaceLabel } from '@/lib/owner/api';
+import { placeTotals } from '@/lib/api/portal';
 import type { OwnerRequestStatus } from '@/lib/owner/types';
 import { Icon, type IconName } from '@/components/Icon';
 import { useI18n } from '@/components/providers/AppProvider';
@@ -23,7 +24,8 @@ const ACT_ICON: Record<string, [IconName, string]> = {
   request: ['inbox', 't-terra'], approval: ['verified', 't-saff'], rental: ['doc', 't-cedar'],
   payment: ['wallet', 't-succ'], maintenance: ['wrench', 't-terra'], review: ['star', 't-saff'],
 };
-const BED_CLS: [k: 'occupied' | 'reserved' | 'available' | 'maintenance', cls: string][] = [['occupied', 'c-occ'], ['reserved', 'c-res'], ['available', 'c-av'], ['maintenance', 'c-mt']];
+/** Place states the landlord dashboard API reports (it has no maintenance count). */
+const PLACE_CLS: [k: 'occupied' | 'reserved' | 'available', cls: string][] = [['occupied', 'c-occ'], ['reserved', 'c-res'], ['available', 'c-av']];
 const onEnter = (fn: () => void) => (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } };
 
 export function OwnerOverview() {
@@ -60,29 +62,36 @@ export function OwnerOverview() {
   }
 
   /* ---------- data ---------- */
-  const o = api.occ(), c = api.counts();
+  // Counts come from `GET /landlord/dashboard` (INT-09); null when it failed (the LoadState banner names it).
+  const dash = db.dashboard ?? null;
+  const pl = dash ? placeTotals(dash) : null;
+  const o = pl ? { ...pl, rate: pl.total ? (pl.occupied + pl.reserved) / pl.total : 0 } : null;
+  const n = (v: number | undefined) => (v === undefined ? '—' : num(v));
+  const c = api.counts();
   const curMonth = OWNER_TODAY.slice(0, 7);
   const cur = db.payments.filter((x) => x.period === curMonth);
   const collected = cur.reduce((s, x) => s + x.amountPaid, 0), expected = cur.reduce((s, x) => s + x.amountDue, 0);
   const months = [...new Set(db.payments.map((x) => x.period))].sort().filter((m) => m <= curMonth).slice(-6);
   const series = months.map((m) => ({ m, v: db.payments.filter((x) => x.period === m).reduce((s, x) => s + x.amountPaid, 0) }));
   const mx = Math.max(...series.map((s) => s.v), 1);
-  const rejected = ps.filter((x) => x.status === 'rejected').length, drafts = ps.filter((x) => x.status === 'draft').length;
+  const pendingBookings = dash?.bookings.pending ?? 0, overdue = dash?.payments.overdue ?? 0, toConfirm = dash?.payments.pending_confirmation ?? 0;
+  const rejected = dash?.listings.rejected ?? 0, drafts = dash?.listings.draft ?? 0;
   const todo = ([
-    c.requests ? ['inbox', t(`${c.requests} new requests to answer`, `${num(c.requests)} طلبات جديدة محتاجة رد`), 'requests'] : null,
+    pendingBookings ? ['inbox', t(`${pendingBookings} booking requests to answer`, `${num(pendingBookings)} طلبات حجز محتاجة رد`), 'requests'] : null,
     c.maintenance ? ['wrench', t(`${c.maintenance} new maintenance issues`, `${num(c.maintenance)} طلبات صيانة جديدة`), 'maintenance'] : null,
-    c.payments ? ['alert', t(`${c.payments} overdue rent payment`, `${num(c.payments)} إيجار متأخر`), 'payments'] : null,
+    overdue ? ['alert', t(`${overdue} overdue rent payment`, `${num(overdue)} إيجار متأخر`), 'payments'] : null,
+    toConfirm ? ['wallet', t(`${toConfirm} payment to confirm`, `${num(toConfirm)} دفعة محتاجة تأكيد`), 'payments'] : null,
     rejected ? ['flag', t(`${rejected} listing needs changes`, `${num(rejected)} إعلان محتاج تعديل`), 'properties'] : null,
-    drafts ? ['edit', t(`${drafts} draft to finish`, `${num(drafts)} مسودة محتاجة تكمل`), 'properties'] : null,
+    drafts ? ['edit', t(`${drafts} draft listing to finish`, `${num(drafts)} إعلان مسودة محتاج يكمل`), 'properties'] : null,
   ] as ([IconName, string, string] | null)[]).filter((x): x is [IconName, string, string] => !!x);
   const monthName = fmt.fdate(curMonth, { month: 'long' });
   const kpis: [string, string, string][] = [
-    [num(ps.length), t('Total properties', 'إجمالي العقارات'), 'properties'],
-    [num(ps.filter((x) => x.status === 'published').length), t('Published', 'منشور'), 'properties'],
-    [num(ps.filter((x) => x.status === 'pending_approval').length), t('Pending approval', 'مستني الموافقة'), 'properties'],
-    [num(o.available), t('Available beds', 'سراير متاحة'), 'tenants'],
-    [num(o.occupied), t('Occupied beds', 'سراير مشغولة'), 'tenants'],
-    [num(db.requests.filter((r) => r.status === 'new' || r.status === 'under_review').length), t('Pending requests', 'طلبات مفتوحة'), 'requests'],
+    [n(dash?.properties.total), t('Total properties', 'إجمالي العقارات'), 'properties'],
+    [n(dash?.listings.published), t('Published listings', 'إعلانات منشورة'), 'properties'],
+    [n(dash?.properties.by_approval.pending), t('Pending approval', 'مستني الموافقة'), 'properties'],
+    [n(o?.available), t('Available places', 'أماكن متاحة'), 'tenants'],
+    [n(o?.occupied), t('Occupied places', 'أماكن مشغولة'), 'tenants'],
+    [n(dash?.bookings.pending), t('Pending bookings', 'حجوزات مستنية'), 'requests'],
     [num(db.rentals.filter((r) => r.status === 'active').length), t('Active tenants', 'سكان حاليين'), 'tenants'],
   ];
 
@@ -132,7 +141,6 @@ export function OwnerOverview() {
         <section className="xb xb-money">
           <div className="row between">
             <span className="xb-t">{t(`Rent collected · ${monthName}`, `الإيجار المحصل · ${monthName}`)}</span>
-            <span className="demo-tag dk"><Icon name="info" size="xs" />{t('Demo data', 'بيانات تجريبية')}</span>
           </div>
           <div className="xb-big num">{money(collected)}</div>
           <div className="xb-sub">{t(`of ${money(expected)} expected`, `من ${money(expected)} متوقع`)} · <b className="num">{fmt.pct(collected / (expected || 1))}</b></div>
@@ -151,16 +159,16 @@ export function OwnerOverview() {
         <section className="xb xb-occ">
           <span className="xb-t">{t('Occupancy', 'الإشغال')}</span>
           <div className="row" style={{ ['--gap' as string]: '18px', margin: '14px 0 16px' }}>
-            <RingGauge rate={o.rate} size={104} stroke={12} />
+            <RingGauge rate={o?.rate ?? 0} size={104} stroke={12} />
             <div className="stack" style={{ ['--gap' as string]: '4px' }}>
               <b className="num" style={{ fontSize: 26, color: 'var(--cedar)', fontFamily: 'var(--font-display)' }}>
-                {num(o.occupied + o.reserved)}<small className="muted-s" style={{ fontSize: 14, fontWeight: 500 }}> / {num(o.total)} {t('beds', 'سرير')}</small>
+                {o ? num(o.occupied + o.reserved) : '—'}<small className="muted-s" style={{ fontSize: 14, fontWeight: 500 }}> / {n(o?.total)} {t('places', 'مكان')}</small>
               </b>
-              <span className="muted-s">{t(`${o.available} available to rent`, `${num(o.available)} متاح للإيجار`)}</span>
+              <span className="muted-s">{o ? t(`${o.available} available to rent`, `${num(o.available)} متاح للإيجار`) : t('Not loaded', 'متحمّلش')}</span>
             </div>
           </div>
-          <div className="xseg">{BED_CLS.map(([k, cl]) => (o[k] ? <i key={k} className={cl} style={{ flex: o[k] }} title={`${lt(BED_STATUS[k].label)}: ${o[k]}`} /> : null))}</div>
-          <div className="xleg">{BED_CLS.map(([k, cl]) => <span key={k}><i className={cl} />{lt(BED_STATUS[k].label)} <b className="num">{num(o[k])}</b></span>)}</div>
+          {o && <div className="xseg">{PLACE_CLS.map(([k, cl]) => (o[k] ? <i key={k} className={cl} style={{ flex: o[k] }} title={`${lt(BED_STATUS[k].label)}: ${o[k]}`} /> : null))}</div>}
+          <div className="xleg">{PLACE_CLS.map(([k, cl]) => <span key={k}><i className={cl} />{lt(BED_STATUS[k].label)} <b className="num">{n(o?.[k])}</b></span>)}</div>
         </section>
 
         <section className="xb xb-todo">

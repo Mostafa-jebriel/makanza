@@ -12,7 +12,7 @@ export type PropGender = 'female' | 'male' | 'any';
 export type AdminRole = 'founder' | 'ops' | 'review' | 'support' | 'finance';
 export type AdminSection =
   | 'overview' | 'analytics' | 'users' | 'owners' | 'students' | 'properties' | 'requests' | 'rentals'
-  | 'maintenance' | 'reviews' | 'complaints' | 'payments' | 'revenue' | 'notifications' | 'content'
+  | 'maintenance' | 'reviews' | 'reports' | 'complaints' | 'payments' | 'revenue' | 'notifications' | 'content'
   | 'marketing' | 'locations' | 'admins' | 'logs' | 'settings';
 
 export type UniId = 'bsu' | 'nahda' | 'bstu' | 'bsnu';

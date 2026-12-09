@@ -60,7 +60,7 @@ function useGroups() {
   const { t } = useApp().i18n;
   return [
     ['command', t('Command', 'القيادة'), [['overview', 'grid', t('Overview', 'نظرة عامة')], ['analytics', 'chart', t('Analytics & Reports', 'التحليلات والتقارير')]]],
-    ['ops', t('Operations', 'العمليات'), [['users', 'users', t('Users', 'المستخدمين')], ['owners', 'key', t('Owners', 'الملاك')], ['students', 'cap', t('Students', 'الطلاب')], ['properties', 'building', t('Properties', 'العقارات')], ['requests', 'inbox', t('Requests & Bookings', 'الطلبات والحجوزات')], ['rentals', 'doc', t('Rentals', 'الإيجارات')], ['maintenance', 'wrench', t('Maintenance', 'الصيانة')], ['reviews', 'star', t('Reviews & Ratings', 'التقييمات')], ['complaints', 'lifebuoy', t('Complaints & Support', 'الشكاوى والدعم')]]],
+    ['ops', t('Operations', 'العمليات'), [['users', 'users', t('Users', 'المستخدمين')], ['owners', 'key', t('Owners', 'الملاك')], ['students', 'cap', t('Students', 'الطلاب')], ['properties', 'building', t('Properties', 'العقارات')], ['requests', 'inbox', t('Requests & Bookings', 'الطلبات والحجوزات')], ['rentals', 'doc', t('Rentals', 'الإيجارات')], ['maintenance', 'wrench', t('Maintenance', 'الصيانة')], ['reviews', 'star', t('Reviews & Ratings', 'التقييمات')], ['reports', 'flag', t('Abuse Reports', 'البلاغات')], ['complaints', 'lifebuoy', t('Complaints & Support', 'الشكاوى والدعم')]]],
     ['finance', t('Finance', 'الماليات'), [['payments', 'wallet', t('Payments & Transactions', 'المدفوعات والمعاملات')], ['revenue', 'coins', t('Revenue & Commissions', 'الإيرادات والعمولات')]]],
     ['engage', t('Engagement', 'التواصل'), [['notifications', 'bell', t('Notifications Center', 'مركز الإشعارات')], ['content', 'fileText', t('Content', 'المحتوى')], ['marketing', 'megaphone', t('Marketing & Promotions', 'التسويق والعروض')]]],
     ['system', t('System', 'النظام'), [['locations', 'pin', t('Locations & Universities', 'المناطق والجامعات')], ['admins', 'shield', t('Admins & Permissions', 'الأدمنز والصلاحيات')], ['logs', 'activity', t('Activity Logs', 'سجل النشاط')], ['settings', 'gear', t('System Settings', 'إعدادات النظام')]]],
@@ -145,7 +145,7 @@ function Shell({ store, user, children }: { store: AdminStore; user: SessionUser
   const quick: [IconName, string, string][] = [
     ['building', t('Review pending properties', 'راجع العقارات المستنية'), 'properties?tab=pending'],
     ['userCheck', t('Verify owner applications', 'وثّق طلبات الملاك'), 'owners?tab=pending'],
-    ['lifebuoy', t('Open escalated complaints', 'افتح الشكاوى المصعّدة'), 'complaints?tab=escalated'],
+    ['lifebuoy', t('Open unresolved support cases', 'افتح حالات الدعم المفتوحة'), 'complaints?tab=unresolved'],
     ['coins', t('Follow up overdue commissions', 'تابع العمولات المتأخرة'), 'revenue?tab=overdue'],
     ['bell', t('Compose notification', 'اكتب إشعار'), 'notifications?compose=1'],
     ['shield', t('Invite an admin', 'ضيف أدمن'), 'admins?invite=1'],

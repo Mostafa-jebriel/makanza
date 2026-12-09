@@ -1,13 +1,17 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useState } from 'react';
-import { AMENITIES, AMENITY_ICON, AREAS, LISTINGS, OWNERS, TYPES, UNIS, byId, type AmenityId, type Listing, type Unit } from '@/lib/data';
-import { DEMO_TODAY, availLabel, furnLabel, imgSrc, priceUnit, selectedUnit, spacesLabel, unitTypeLabel, walkLabel } from '@/lib/listing';
+import { useCallback, useEffect, useState } from 'react';
+import { AMENITIES, AMENITY_ICON, OWNERS, TYPES, UNIS, registerListings, type AmenityId, type Listing, type Unit } from '@/lib/data';
+import { DEMO_TODAY, areaName, areaShort, availLabel, furnLabel, imgSrc, priceUnit, selectedUnit, spacesLabel, unitTypeLabel, walkLabel } from '@/lib/listing';
+import { usePublicListings } from '@/lib/api/useListings';
+import { fetchListingReviews, type ApiReview } from '@/lib/api/listings';
 import { Icon, type IconName } from '@/components/Icon';
-import { BadgeVerified, FavButton, PropertyCard } from '@/components/ui';
+import { BadgeVerified, FavButton, PropertyCard, Stars } from '@/components/ui';
 import { useApp } from '@/components/providers/AppProvider';
 import { ContactOwnerModal } from './ContactOwnerModal';
+import { ReportModal } from '@/components/portal/ReportModal';
+import type { ReportTarget } from '@/lib/api/reports';
 import { Lightbox } from './Lightbox';
 
 const GAP = (g: string) => ({ '--gap': g }) as React.CSSProperties;
@@ -15,12 +19,27 @@ const unitIcon = (u: Unit): IconName => (u.kind === 'apartment' ? 'building' : u
 const FILLER_IMGS = ['living', 'street', 'nile'] as const;
 
 /** Property details page. */
-export function PropertyView({ id }: { id: string }) {
-  const p = byId(id) as Listing;
-  const { i18n, toast, openModal } = useApp();
+export function PropertyView({ listing: p }: { listing: Listing }) {
+  const { i18n, toast, openModal, user } = useApp();
   const i = i18n;
   const { t, lt, money, num, href } = i;
-  const o = OWNERS[p.owner];
+  const o = p.ownerData ?? OWNERS[p.owner];
+  // Make the listing known to client lookups (favourites, booking flow).
+  useEffect(() => { registerListings([p]); }, [p]);
+  const { listings: LISTINGS } = usePublicListings(i.lang);
+  const [reviews, setReviews] = useState<{ data: ApiReview[]; average: number | null; count: number } | null>(null);
+  const [reviewsError, setReviewsError] = useState(false);
+  const [reviewsAttempt, setReviewsAttempt] = useState(0);
+  const [reviewsAll, setReviewsAll] = useState(false);
+  const [reviewsMore, setReviewsMore] = useState(false);
+  useEffect(() => {
+    if (!p.apiId) return;
+    let live = true;
+    setReviewsError(false);
+    fetchListingReviews(p.id, reviewsAll).then((r) => live && setReviews(r), () => { if (!live) return; setReviews(null); setReviewsError(true); })
+      .finally(() => live && setReviewsMore(false));
+    return () => { live = false; };
+  }, [p.id, p.apiId, reviewsAttempt, reviewsAll]);
   const type = TYPES[p.type];
 
   const [selId, setSelId] = useState(() => selectedUnit(p).id);
@@ -49,15 +68,26 @@ export function PropertyView({ id }: { id: string }) {
   };
 
   const contact = () => openModal(<ContactOwnerModal p={p} />);
+  /** Matrix 6.05: any signed-in account can report a real listing or review (`POST /reports`). */
+  const report = (type: ReportTarget, id: number, subject: string) => {
+    if (!user) { toast(t('Sign in to report', 'ادخل بحسابك عشان تبلّغ'), 'user', [href('/signin'), t('Sign in', 'ادخل')]); return; }
+    openModal(<ReportModal type={type} id={id} subject={subject} />);
+  };
   const toUnits = (e: React.MouseEvent) => { e.preventDefault(); document.getElementById('units')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 
-  const nearby: [IconName, string, string][] = [
+  const nearby: [IconName, string, string][] = p.apiId
+    ? (p.nearby ?? []).map((n): [IconName, string, string] => [n.category === 'university' ? 'cap' : n.category === 'transport' ? 'bus' : 'pin', n.name,
+      n.minutes != null ? t(`≈ ${n.minutes} min walk`, `≈ ${num(n.minutes)} دقيقة مشي`) : n.meters != null ? t(`${n.meters} m`, `${num(n.meters)} متر`) : t('Nearby', 'قريب')])
+    : [
     ['cap', lt(UNIS[p.uni]), walkLabel(i, p).replace(/ to .*| لـ.*/, '')],
     ['shop', t('Supermarket & pharmacy', 'سوبر ماركت وصيدلية'), t('Nearby', 'قريب')],
     ['bus', t('Microbus line', 'خط ميكروباص'), t('Nearby', 'قريب')],
     ['mosque', t('Mosque', 'مسجد'), t('Nearby', 'قريب')],
   ];
-  const rules: [IconName, string][] = [
+  const rules: [IconName, string][] = p.apiId ? [
+    ['wallet', p.deposit ? t(`Deposit: ${money(p.deposit)}`, `تأمين: ${money(p.deposit)}`) : t('No deposit listed', 'مفيش تأمين متسجل')],
+    ['info', t('Ask the owner about house rules before booking', 'اسأل المالك عن قواعد السكن قبل الحجز')],
+  ] : [
     ['users', p.gender === 'female' ? t('Female students only', 'للطالبات فقط') : p.gender === 'male' ? t('Male students only', 'للطلبة فقط') : t('Open to all tenants', 'متاح للجميع')],
     ['smoke', t('No smoking indoors', 'ممنوع التدخين جوه الشقة')],
     ['quiet', t('Quiet hours after 11 pm', 'هدوء بعد ١١ بالليل')],
@@ -75,7 +105,7 @@ export function PropertyView({ id }: { id: string }) {
         <nav className="crumbs" aria-label={t('Breadcrumb', 'مسار الصفحة')}>
           <Link href={href('/')}>{t('Home', 'الرئيسية')}</Link><Icon name="chevR" />
           <Link href={href('/search')}>{t('Explore Properties', 'اكتشف العقارات')}</Link><Icon name="chevR" />
-          <span aria-current="page">{lt(AREAS[p.area].short)}</span>
+          <span aria-current="page">{areaShort(i, p)}</span>
         </nav>
 
         <div className="gallery">
@@ -85,7 +115,7 @@ export function PropertyView({ id }: { id: string }) {
               <img src={imgSrc(im)} alt="" loading={k ? 'lazy' : undefined} />
             </button>
           ))}
-          {p.imgs.length < 5 && FILLER_IMGS.slice(0, 5 - p.imgs.length).map((im, k) => (
+          {p.imgs.length < 5 && !p.apiId && FILLER_IMGS.slice(0, 5 - p.imgs.length).map((im, k) => (
             <button key={'f' + k} type="button" onClick={() => setLb(0)} aria-hidden="true" tabIndex={-1}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={imgSrc(im)} alt="" loading="lazy" style={{ filter: 'saturate(.8)' }} />
@@ -104,23 +134,25 @@ export function PropertyView({ id }: { id: string }) {
                   {p.verified ? <BadgeVerified /> : <span className="badge badge-soft"><Icon name="info" size="xs" />{t('Not yet verified', 'لسه متوثقش')}</span>}
                   {p.isNew && <span className="badge badge-new">{t('New', 'جديد')}</span>}
                   <span className="badge badge-soft"><Icon name={type.icon} size="xs" />{lt(type.name)}</span>
-                  <span className="badge badge-sample">{t('Sample listing', 'إعلان تجريبي')}</span>
+                  {!p.apiId && <span className="badge badge-sample">{t('Sample listing', 'إعلان تجريبي')}</span>}
+                  {!!p.rating?.count && <span className="badge badge-soft"><Icon name="star" size="xs" />{num(p.rating.average ?? 0)} · {num(p.rating.count)}</span>}
                 </div>
                 <h1 className="h1" style={{ fontSize: 'clamp(26px,3.2vw,38px)' }}>{lt(p.title)}</h1>
-                <p className="row muted" style={GAP('8px')}><Icon name="pin" size="sm" />{lt(AREAS[p.area].name)}, {t('Beni Suef, Egypt', 'بني سويف، مصر')}</p>
+                <p className="row muted" style={GAP('8px')}><Icon name="pin" size="sm" />{areaName(i, p)}{p.apiId ? '' : `, ${t('Beni Suef, Egypt', 'بني سويف، مصر')}`}</p>
               </div>
               <div className="row" style={{ ...GAP('6px'), flex: 'none' }}>
                 <button type="button" className="icon-btn" onClick={share} aria-label={t('Share', 'شارك')} style={{ border: '1.5px solid var(--clay)' }}><Icon name="share" size="sm" /></button>
                 <div style={{ position: 'relative', width: 44, height: 44 }}>
                   <FavButton id={p.id} style={{ position: 'static', boxShadow: 'none', border: '1.5px solid var(--clay)' }} />
                 </div>
+                {!!p.apiId && <button type="button" className="icon-btn" onClick={() => report('listing', p.apiId!, lt(p.title))} aria-label={t('Report this listing', 'بلّغ عن الإعلان ده')} title={t('Report this listing', 'بلّغ عن الإعلان ده')} style={{ border: '1.5px solid var(--clay)' }}><Icon name="flag" size="sm" /></button>}
               </div>
             </div>
 
             <div className="facts">
               <div className="fact"><Icon name="wallet" /><div><b className="num">{money(p.price)}</b><small>{priceUnit(i, p).replace('/ ', '')}</small></div></div>
               <div className="fact"><Icon name="door" /><div><b>{spacesLabel(i, p)}</b><small>{t('Availability', 'المتاح')}</small></div></div>
-              <div className="fact"><Icon name="sofa" /><div><b>{furnLabel(i, p.furnished)}</b><small>{p.bills ? t('Bills included', 'شامل الفواتير') : t('Bills paid separately', 'الفواتير منفصلة')}</small></div></div>
+              <div className="fact"><Icon name="sofa" /><div><b>{furnLabel(i, p.furnished)}</b><small>{p.apiId ? t('Furnishing', 'الفرش') : p.bills ? t('Bills included', 'شامل الفواتير') : t('Bills paid separately', 'الفواتير منفصلة')}</small></div></div>
               <div className="fact"><Icon name="calendar" /><div><b>{availLabel(i, p.avail)}</b><small>{t('Move-in', 'السكن')}</small></div></div>
             </div>
 
@@ -162,8 +194,9 @@ export function PropertyView({ id }: { id: string }) {
 
             <div className="pd-sec"><h2 className="h3">{t('Amenities', 'المميزات')}</h2>
               <div className="amen">
-                {(Object.keys(AMENITIES) as AmenityId[]).filter((a) => p.amen.includes(a)).map((a) => <span key={a}><Icon name={AMENITY_ICON[a]} />{lt(AMENITIES[a])}</span>)}
-                {(['ac', 'washer', 'balcony'] as AmenityId[]).filter((a) => !p.amen.includes(a)).slice(0, 2).map((a) => (
+                {p.amenNames ? (p.amenNames.length ? p.amenNames.map((a) => <span key={a.en}><Icon name="check" />{lt(a)}</span>) : <span className="muted">{t('No amenities listed yet', 'لسه مفيش مميزات متسجلة')}</span>)
+                  : (Object.keys(AMENITIES) as AmenityId[]).filter((a) => p.amen.includes(a)).map((a) => <span key={a}><Icon name={AMENITY_ICON[a]} />{lt(AMENITIES[a])}</span>)}
+                {!p.apiId && (['ac', 'washer', 'balcony'] as AmenityId[]).filter((a) => !p.amen.includes(a)).slice(0, 2).map((a) => (
                   <span key={a} className="no"><Icon name={AMENITY_ICON[a]} /><span className="sr-only">{t('Not included:', 'مش موجود:')} </span>{lt(AMENITIES[a])}</span>
                 ))}
               </div>
@@ -186,16 +219,48 @@ export function PropertyView({ id }: { id: string }) {
             </div>
 
             <div className="pd-sec"><h2 className="h3">{t('Nearby', 'قريب منك')}</h2>
+              {!nearby.length && <p className="muted">{t('Nearby places have not been added yet.', 'لسه مفيش أماكن قريبة متسجلة.')}</p>}
               <div className="nearby">{nearby.map(([ic, n, tt]) => <div key={n} className="near"><span className="ni"><Icon name={ic} size="sm" /></span><b style={{ fontWeight: 500 }}>{n}</b><span className="t">{tt}</span></div>)}</div>
               <p className="hint" style={{ marginTop: 12 }}><Icon name="info" size="xs" /> {t('Travel times are approximate and will be verified by our team before publishing.', 'أوقات المشوار تقريبية وفريقنا هيتأكد منها قبل النشر.')}</p>
             </div>
 
+            {reviews && (
+              <div className="pd-sec"><h2 className="h3">{t('Reviews', 'التقييمات')}</h2>
+                {reviews.count ? (
+                  <div className="stack" style={GAP('14px')}>
+                    <p className="row" style={GAP('8px')}><Stars n={Math.round(reviews.average ?? 0)} /><b>{num(reviews.average ?? 0)}</b><span className="muted">· {t(`${reviews.count} reviews`, `${num(reviews.count)} تقييم`)}</span></p>
+                    {reviews.data.map((r) => (
+                      <div key={r.id} className="owner-card" style={{ display: 'block' }}>
+                        <div className="row between"><b style={{ color: 'var(--cedar)' }}>{r.author?.name ?? t('Student', 'طالب')}</b><Stars n={r.rating} /></div>
+                        {r.comment && <p style={{ marginTop: 6, whiteSpace: 'pre-wrap' }}>{r.comment}</p>}
+                        <div className="row between"><small className="muted">{i.fdate(r.created_at.slice(0, 10))}</small>
+                          {!(user && r.author?.id === user.apiId) && <button type="button" className="link" style={{ fontSize: 13 }} onClick={() => report('review', r.id, t(`Review by ${r.author?.name ?? 'a student'}`, `تقييم ${r.author?.name ?? 'طالب'}`))}><Icon name="flag" size="xs" /> {t('Report', 'بلّغ')}</button>}</div>
+                      </div>
+                    ))}
+                    {reviews.data.length < reviews.count && (
+                      <button type="button" className={`btn btn-outline btn-sm ${reviewsMore ? 'is-loading' : ''}`} disabled={reviewsMore || reviewsAll}
+                        onClick={() => { setReviewsMore(true); setReviewsAll(true); }}>
+                        {reviewsAll ? t(`Showing ${reviews.data.length} of ${reviews.count} reviews`, `معروض ${num(reviews.data.length)} من ${num(reviews.count)} تقييم`)
+                          : t(`Show all ${reviews.count} reviews`, `اعرض كل التقييمات (${num(reviews.count)})`)}
+                      </button>
+                    )}
+                  </div>
+                ) : <p className="muted">{t('No reviews yet.', 'لسه مفيش تقييمات.')}</p>}
+              </div>
+            )}
+            {reviewsError && (
+              <div className="pd-sec" role="alert"><h2 className="h3">{t('Reviews', 'التقييمات')}</h2>
+                <p className="muted">{t('Reviews could not be loaded.', 'معرفناش نحمّل التقييمات.')}{' '}
+                  <button type="button" className="link" onClick={() => setReviewsAttempt((n) => n + 1)}>{t('Try again', 'حاول تاني')}</button></p>
+              </div>
+            )}
+
             <div className="pd-sec"><h2 className="h3">{t('Meet the owner', 'صاحب المكان')}</h2>
               <div className="owner-card">
-                <span className="avatar avatar-lg" style={{ background: 'var(--cedar)', color: 'var(--linen)' }} aria-hidden="true">{lt(o.name).replace('أ. ', '')[0]}</span>
+                <span className="avatar avatar-lg" style={{ background: 'var(--cedar)', color: 'var(--linen)' }} aria-hidden="true">{(lt(o.name).replace('أ. ', '')[0] ?? '?').toUpperCase()}</span>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <b className="row" style={{ ...GAP('8px'), color: 'var(--cedar)', fontSize: 17 }}>{lt(o.name)} {o.verified && <span className="badge badge-verified" style={{ height: 24 }}><Icon name="verified" />{t('Verified owner', 'مالك متوثق')}</span>}</b>
-                  <p className="caption" style={{ marginTop: 4 }}>{lt(o.reply)} · {t(`On MAKANZA since ${o.since}`, `على مكانزا من ${num(o.since)}`)}</p>
+                  {o.since > 0 && <p className="caption" style={{ marginTop: 4 }}>{lt(o.reply)} · {t(`On MAKANZA since ${o.since}`, `على مكانزا من ${num(o.since)}`)}</p>}
                   <p className="hint" style={{ marginTop: 6 }}><Icon name="lock" size="xs" /> {t('Phone number is shared after the owner accepts your request.', 'رقم التليفون بيظهر بعد ما المالك يقبل طلبك.')}</p>
                 </div>
                 <button type="button" className="btn btn-outline btn-sm" onClick={contact}><Icon name="chat" size="sm" />{t('Message', 'رسالة')}</button>
@@ -240,7 +305,7 @@ export function PropertyView({ id }: { id: string }) {
 
         <section style={{ paddingBottom: 96 }} aria-labelledby="similar-h">
           <h2 className="h3" id="similar-h" style={{ marginBottom: 20 }}>{t('Similar places', 'أماكن شبهه')}</h2>
-          <div className="pgrid">{similar.map((x) => <PropertyCard key={x.id} p={x} />)}</div>
+          {similar.length ? <div className="pgrid">{similar.map((x) => <PropertyCard key={x.id} p={x} />)}</div> : <p className="muted">{t('No similar places right now.', 'مفيش أماكن شبهه دلوقتي.')}</p>}
         </section>
       </div>
 

@@ -23,3 +23,14 @@ export const AUD: Record<Audience, LText> = { all:L('All users','كل المست
 export const CHANNEL: Record<Channel, LText> = { in_app:L('In-app','جوه التطبيق'), sms:L('SMS','رسالة SMS'), email:L('Email','إيميل') };
 export const USER_TYPE: Record<'student' | 'owner' | 'admin', LText> = { student:L('Student','طالب'), owner:L('Owner','مالك'), admin:L('Admin','أدمن') };
 export const GENDER: Record<PropGender, LText> = { female:L('Girls only','بنات بس'), male:L('Boys only','ولاد بس'), any:L('Any','أي حد') };
+
+/* ---- Live (API) vocabularies — task 3.1 / D71. Keys are the backend enum values. ---- */
+/** Admin reviews: backend `published | hidden` (no pending/reported status; "reported" = has abuse reports). */
+export const REV_API_ST: Record<string, StatusDef> = { published:S('Published','منشور','success'), hidden:S('Hidden','مخفي','muted') };
+/** Support cases: backend `open | in_progress | resolved | closed`. */
+export const SUP_ST: Record<string, StatusDef> = { open:S('Open','مفتوحة','accent'), in_progress:S('In progress','جاري','info'), resolved:S('Resolved','اتحلّت','success'), closed:S('Closed','مقفولة','muted') };
+export const SUP_TYPE: Record<string, LText> = { ticket:L('Ticket','تذكرة'), complaint:L('Complaint','شكوى'), dispute:L('Dispute','نزاع') };
+/** Abuse reports: backend `open | reviewing | resolved | dismissed`. */
+export const ABUSE_ST: Record<string, StatusDef> = { open:S('Open','جديد','warning'), reviewing:S('Reviewing','قيد المراجعة','info'), resolved:S('Resolved','اتحلّ','success'), dismissed:S('Dismissed','مرفوض','muted') };
+export const ABUSE_TARGET: Record<string, LText> = { listing:L('Listing','إعلان'), property:L('Property','عقار'), review:L('Review','تقييم'), user:L('User','مستخدم') };
+export const ABUSE_REASON: Record<string, LText> = { spam:L('Spam','سبام'), fraud:L('Fraud','نصب'), inaccurate:L('Inaccurate information','معلومات غلط'), inappropriate:L('Inappropriate content','محتوى غير لائق'), other:L('Other','أخرى') };

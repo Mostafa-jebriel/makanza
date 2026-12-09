@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { TOP_REQ, TYPES, AREAS, type Listing, type RequestStatus } from '@/lib/data';
-import { furnLabel, imgSrc, priceUnit, spacesLabel, statusMeta, walkLabel } from '@/lib/listing';
+import { TYPES, type Listing, type RequestStatus } from '@/lib/data';
+import { areaShort, furnLabel, imgSrc, priceUnit, spacesLabel, statusMeta, walkLabel } from '@/lib/listing';
 import { Icon } from './Icon';
 import { useApp, useI18n } from './providers/AppProvider';
 
@@ -61,7 +61,7 @@ export function PropertyCard({ p, className = '', showHot = true, style }: { p: 
   const i = useI18n();
   const { t, lt, money } = i;
   const type = TYPES[p.type];
-  const hot = showHot && TOP_REQ.includes(p.id);
+  const hot = showHot && !!p.featured;
   return (
     <article className={`pcard ccard ${className}`} style={style}>
       <div className="pcard-media">
@@ -70,7 +70,7 @@ export function PropertyCard({ p, className = '', showHot = true, style }: { p: 
         <div className="pcard-tags">
           {p.verified && <BadgeVerified />}
           {p.isNew && <span className="badge badge-new">{t('New', 'جديد')}</span>}
-          {hot && <span className="badge badge-hot"><Icon name="sparkle" />{t('Most requested', 'الأكثر طلباً')}</span>}
+          {hot && <span className="badge badge-hot"><Icon name="sparkle" />{t('Featured', 'مميز')}</span>}
         </div>
         <FavButton id={p.id} />
         <div className="cc-price"><span className="num">{money(p.price)}</span><small>{priceUnit(i, p)}</small></div>
@@ -81,7 +81,7 @@ export function PropertyCard({ p, className = '', showHot = true, style }: { p: 
         <h3 className="pcard-title">
           <Link href={i.href(`/property/${p.id}`)} className="pcard-link">{lt(p.title)}</Link>
         </h3>
-        <div className="pcard-loc"><Icon name="pin" />{lt(AREAS[p.area].short)}</div>
+        <div className="pcard-loc"><Icon name="pin" />{areaShort(i, p)}</div>
         <div className="pcard-loc"><Icon name={p.mode === 'walk' ? 'walk' : 'bus'} />{walkLabel(i, p)}</div>
         <div className="pcard-facts">
           <span><Icon name="sofa" />{furnLabel(i, p.furnished)}</span>

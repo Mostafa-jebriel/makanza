@@ -2,8 +2,9 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { AREAS, TYPES, UNIS, type TypeId } from '@/lib/data';
-import { defaultFilters, filtersToQuery } from '@/lib/filters';
+import { TYPES, type TypeId } from '@/lib/data';
+import { RTYPE_OF, defaultFilters, filtersToQuery } from '@/lib/filters';
+import { useSearchRefs } from '@/lib/api/useListings';
 import { DEMO_TODAY } from '@/lib/listing';
 import { Icon, type IconName } from '@/components/Icon';
 import { useI18n } from '@/components/providers/AppProvider';
@@ -15,6 +16,7 @@ type Key = 'loc' | 'type' | 'budget' | 'people';
 export function SearchWidget() {
   const i = useI18n();
   const { t, lt, money, num, href } = i;
+  const refs = useSearchRefs(i.lang);
   const router = useRouter();
   const [loc, setLoc] = useState('');
   const [type, setType] = useState<TypeId | ''>('');
@@ -34,22 +36,21 @@ export function SearchWidget() {
 
   const locOpts: { v: string; icon: IconName; t: string; s: string }[] = [
     { v: '', icon: 'compass', t: t('Anywhere in Beni Suef', 'أي مكان في بني سويف'), s: t('Show all areas', 'كل المناطق') },
-    { v: 'bsu', icon: 'cap', t: lt(UNIS.bsu), s: t('University', 'جامعة') },
-    { v: 'nahda', icon: 'cap', t: lt(UNIS.nahda), s: t('University · New Beni Suef', 'جامعة · بني سويف الجديدة') },
-    { v: 'downtown', icon: 'pin', t: lt(AREAS.downtown.name), s: t('Neighbourhood', 'منطقة') },
-    { v: 'corniche', icon: 'pin', t: lt(AREAS.corniche.name), s: t('Neighbourhood', 'منطقة') },
+    // From the API: universities that can be searched by distance, then locations (INT-07).
+    ...refs.unis.filter((u) => u.latitude != null && u.longitude != null).map((u) => ({ v: `u:${u.id}`, icon: 'cap' as IconName, t: u.name, s: t('University', 'جامعة') })),
+    ...refs.locs.map((l) => ({ v: `l:${l.id}`, icon: 'pin' as IconName, t: l.name, s: t('Location', 'منطقة') })),
   ];
   const budgetLabel = (b: number) => (b ? t(`Up to ${money(b)}`, `لحد ${money(b)}`) : t('Any budget', 'أي ميزانية'));
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const f = defaultFilters();
-    if (loc === 'bsu' || loc === 'nahda') f.uni = loc;
-    else if (loc) f.areas = [loc as 'downtown' | 'corniche'];
-    if (type) f.types = [type];
+    if (loc.startsWith('u:')) f.uni = Number(loc.slice(2));
+    else if (loc.startsWith('l:')) f.loc = Number(loc.slice(2));
+    if (type) f.rtype = RTYPE_OF[type];
     if (budget) f.max = budget;
     if (date) f.date = date;
-    if (people > 1) f.beds = Math.min(people, 4);
+    // The number of people has no search filter in the API yet; it is not sent.
     router.push(href('/search' + filtersToQuery(f)));
   };
 
@@ -79,9 +80,12 @@ export function SearchWidget() {
     <div className="container search-wrap" id="search-widget">
       <form ref={formRef} className="search reveal" onSubmit={submit} autoComplete="off" role="search" aria-label={t('Search accommodation', 'ابحث عن سكن')}>
         {field('loc', <><Icon name="pin" />{t('Location / University', 'المكان / الجامعة')}</>,
-          loc ? locOpts.find((o) => o.v === loc)!.t : t('Where do you study?', 'بتدرس فين؟'), !loc,
+          loc ? (locOpts.find((o) => o.v === loc)?.t ?? '…') : t('Where do you study?', 'بتدرس فين؟'), !loc,
           <><div className="pop-title">{t('Universities & areas', 'الجامعات والمناطق')}</div>
-            {locOpts.map((o) => opt(loc === o.v, o.icon, o.t, o.s, () => { setLoc(o.v); setOpen(innerWidth > 860 ? 'type' : null); }))}</>)}
+            {locOpts.map((o) => opt(loc === o.v, o.icon, o.t, o.s, () => { setLoc(o.v); setOpen(innerWidth > 860 ? 'type' : null); }))}
+            {refs.loading && <p className="hint" style={{ padding: '0 10px 8px' }}>{t('Loading…', 'جاري التحميل…')}</p>}
+            {refs.error && <p className="hint" role="alert" style={{ padding: '0 10px 8px', color: 'var(--danger)' }}>{t('Universities and areas could not be loaded.', 'الجامعات والمناطق متحمّلتش.')} <button type="button" className="link" onClick={refs.retry}>{t('Try again', 'حاول تاني')}</button></p>}</>,
+          { maxHeight: 420, overflowY: 'auto' })}
         {field('type', <><Icon name="bed" />{t('Accommodation type', 'نوع السكن')}</>,
           type ? lt(TYPES[type].name) : t('Any type', 'أي نوع'), !type,
           <><div className="pop-title">{t('What are you looking for?', 'بتدور على إيه؟')}</div>
@@ -102,7 +106,7 @@ export function SearchWidget() {
         {field('people', <><Icon name="users" />{t('People', 'عدد الأفراد')}</>,
           people === 1 ? t('1 person', 'فرد واحد') : t(`${people} people`, `${num(people)} أفراد`), false,
           <div className="row between" style={{ padding: 10 }}>
-            <span><b style={{ display: 'block', fontWeight: 600 }}>{t('Number of people', 'عدد الأفراد')}</b><small className="hint">{t('Moving in together', 'هتسكنوا مع بعض')}</small></span>
+            <span><b style={{ display: 'block', fontWeight: 600 }}>{t('Number of people', 'عدد الأفراد')}</b><small className="hint">{t('Not used to filter results yet', 'لسه مش بيتستخدم في فلترة النتايج')}</small></span>
             <div className="stepper">
               <button type="button" onClick={() => setPeople((n) => Math.max(1, n - 1))} disabled={people <= 1} aria-label={t('Fewer people', 'أقل')}><Icon name="minus" size="sm" /></button>
               <span className="num" aria-live="polite">{num(people)}</span>

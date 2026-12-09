@@ -85,3 +85,13 @@ export function useFakeSubmit() {
 /** Little horizontal shake for an unchecked required checkbox (as in the prototype). */
 export const shake = (el: HTMLElement | null) =>
   el?.animate?.([{ transform: 'translateX(-3px)' }, { transform: 'translateX(3px)' }, { transform: 'none' }], { duration: 250 });
+
+/** Real submit: `.is-loading` while the async call runs. */
+export function useSubmit() {
+  const [loading, setLoading] = useState(false);
+  const run = useCallback(async (cb: () => Promise<void>) => {
+    setLoading(true);
+    try { await cb(); } finally { setLoading(false); }
+  }, []);
+  return [loading, run] as const;
+}

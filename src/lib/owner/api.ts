@@ -9,7 +9,7 @@ import { OWNER_TODAY } from './seed';
 import type { OwnerDB, OwnerProperty, OwnerRental } from './types';
 
 export { OWNER_TODAY };
-export const OWNER_NOW = new Date('2026-11-25T14:00:00');
+export const OWNER_NOW = new Date();
 
 export function createOwnerApi(db: OwnerDB) {
   const prop = (id?: string | null) => db.properties.find((p) => p.id === id);
@@ -40,7 +40,7 @@ export function createOwnerApi(db: OwnerDB) {
   const monthlyValue = (pid: string) => db.rentals.filter((r) => r.propertyId === pid && r.status === 'active').reduce((s, r) => s + r.monthlyRent, 0);
   const counts = () => ({
     requests: db.requests.filter((r) => r.status === 'new').length,
-    notifications: db.notifications.filter((n) => !n.read).length,
+    notifications: db.notifMeta?.unread ?? db.notifications.filter((n) => !n.read).length,
     maintenance: db.maintenance.filter((m) => m.status === 'new').length,
     payments: db.payments.filter((p) => p.status === 'overdue').length,
   });

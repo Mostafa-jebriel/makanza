@@ -16,7 +16,7 @@ export function useRoute() {
 }
 
 const DASH_ROUTES = ['/dashboard'];
-const NO_FOOTER = ['/signin', '/signup', '/forgot-password', '/verify', '/profile-setup'];
+const NO_FOOTER = ['/signin', '/signup', '/forgot-password', '/reset-password', '/verify', '/verify-email', '/profile-setup'];
 
 /** Switches language on the same page, keeping the query string. */
 export function useLangSwitch() {
@@ -65,7 +65,7 @@ export function DemoBar() {
   if ((hydrated && !demoBar) || inPortal) return null;
   return (
     <div className="demo-bar" role="note">
-      <b>{t('Prototype', 'نموذج تجريبي')}</b> · {t('All listings, prices, owners, reviews and statuses are sample data.', 'كل الإعلانات والأسعار والملاك والتقييمات والحالات بيانات تجريبية.')}
+      <b>{t('Prototype', 'نموذج تجريبي')}</b> · {t('Some pages and forms are not connected yet.', 'بعض الصفحات والنماذج لسه مش متوصلة.')}
       <button type="button" onClick={hideDemo} aria-label={t('Dismiss', 'إخفاء')}><Icon name="close" size="sm" /></button>
     </div>
   );
@@ -206,8 +206,8 @@ export function Footer() {
           {col(t('Explore', 'اكتشف'), [
             ['/student-housing', t('Student housing', 'سكن الطلبة')],
             ['/search', t('Explore properties', 'كل العقارات')],
-            ['/search?uni=bsu', t('Near Beni Suef University', 'جنب جامعة بني سويف')],
-            ['/search?uni=nahda', t('Near Nahda University', 'جنب جامعة النهضة')],
+            ['/search?type=room', t('Rooms', 'أوض')],
+            ['/search?type=unit', t('Whole apartments', 'شقق كاملة')],
           ])}
           {col(t('Student resources', 'للطلبة'), [
             ['/how-it-works', t('How it works', 'إزاي بنشتغل')],
@@ -232,7 +232,7 @@ export function Footer() {
           </div>
         </div>
         <div className="footer-bot">
-          <span>© 2026 MAKANZA · {t('Prototype with sample data', 'نموذج تجريبي ببيانات تجريبية')}</span>
+          <span>© 2026 MAKANZA · {t('Prototype', 'نموذج تجريبي')}</span>
           <div className="row wrap" style={{ ['--gap' as string]: '20px' }}>
             <Link href={href('/privacy')}>{t('Privacy Policy', 'سياسة الخصوصية')}</Link>
             <Link href={href('/terms')}>{t('Terms & Conditions', 'الشروط والأحكام')}</Link>

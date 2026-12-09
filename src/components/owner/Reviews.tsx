@@ -6,7 +6,7 @@ import { OWNER_TODAY } from '@/lib/owner/api';
 import type { Review } from '@/lib/owner/types';
 import { Icon } from '@/components/Icon';
 import { useApp, useI18n } from '@/components/providers/AppProvider';
-import { Avatar, avIndex, DemoTag, EmptyState, Field, Overlay, PageHead, Stars, useFakeLoad } from '@/components/portal/ui';
+import { Avatar, avIndex, EmptyState, Field, Overlay, PageHead, Stars, useFakeLoad } from '@/components/portal/ui';
 import { useOwner } from './OwnerPortal';
 
 export function Reviews() {
@@ -24,7 +24,6 @@ export function Reviews() {
       <PageHead
         title={t('Reviews & Ratings', 'التقييمات')}
         sub={t('What tenants say about your properties. A short, kind reply builds trust with future students.', 'رأي السكان في عقاراتك. رد قصير ولطيف بيبني ثقة مع الطلبة الجايين.')}
-        actions={<DemoTag />}
       />
       {!l.length ? (
         <section className="c">
@@ -35,7 +34,7 @@ export function Reviews() {
           <section className="c c-b" style={{ padding: 24 }}>
             <div className="big-rating num">{num(Math.round(avg * 10) / 10)}</div>
             <div style={{ margin: '8px 0 4px' }}><Stars n={Math.round(avg)} size={20} /></div>
-            <p className="muted-s">{t(`${l.length} reviews · sample`, `${num(l.length)} تقييمات · تجريبي`)}</p>
+            <p className="muted-s">{t(`${l.length} reviews`, `${num(l.length)} تقييمات`)}</p>
             <div className="stack" style={{ ['--gap' as string]: '8px', marginTop: 18 }}>
               {[5, 4, 3, 2, 1].map((n) => {
                 const c = l.filter((r) => r.rating === n).length;
@@ -110,7 +109,8 @@ function ResponseForm({ review, onClose }: { review: Review; onClose: () => void
         if (r) r.response = { text: text.trim(), at: OWNER_TODAY };
       });
       onClose();
-      toast(isEdit ? t('Response updated (demo)', 'الرد اتعدل (تجريبي)') : t('Response published (demo)', 'الرد اتنشر (تجريبي)'));
+      // Replies have no API field or endpoint (matrix 6.10): the reply is shown on this screen only and is not published.
+      toast(t('Shown on this screen only — replies to reviews can’t be published yet', 'ظاهر في الشاشة دي بس — الرد على التقييمات مينفعش يتنشر لسه'), 'info');
     });
   };
 
@@ -121,6 +121,8 @@ function ResponseForm({ review, onClose }: { review: Review; onClose: () => void
       sub={s ? lt(s.name) : undefined}
       body={
         <>
+          {/* D67: no backend for review replies — kept visible, marked not available yet. */}
+          <div className="notice" style={{ marginBottom: 14 }}><Icon name="info" /><span><b>{t('Not available yet.', 'مش متاح لسه.')}</b> {t('Replies can’t be published to students yet — your reply stays on this screen only.', 'الردود مينفعش تتنشر للطلاب لسه — ردك بيفضل على الشاشة دي بس.')}</span></div>
           <blockquote className="muted" style={{ marginBottom: 14, lineHeight: 1.6 }}>“{lt(review.text)}”</blockquote>
           <Field label={t('Your response', 'ردك')} htmlFor="respText" error={err}>
             <textarea ref={ref} id="respText" className="textarea" style={{ minHeight: 110 }} value={text}

@@ -6,7 +6,7 @@ export interface Owner {
   verified: boolean; memberSince: string; avatarInitials: string;
 }
 export interface OwnerStudent { id: string; name: LText; initials: string; phone: string; university: string; faculty: LText }
-export interface Photo { id: string; src: string; progress?: number }
+export interface Photo { id: string; src: string; progress?: number; alt?: string | null }
 export interface Pricing {
   mode: 'per_property' | 'per_room' | 'per_bed'; monthlyPrice?: number; deposit: number; includedUtilities: string[];
   additionalUtilityCosts: LText; minRentalMonths: number; availableFrom: string; conditions: LText;
@@ -18,6 +18,8 @@ export interface OwnerProperty {
   facilities: string[]; rules: LText[]; pricing: Pricing; photos: Photo[]; coverPhotoId?: string; status: PropertyStatus;
   submittedAt?: string; reviewedAt?: string; publishedAt?: string; createdAt: string; updatedAt: string;
   rejectionReason?: LText; deletionRequested?: boolean;
+  /** D66: names of the property's other (non-archived) units — the portal shows one unit per property */
+  otherUnits?: string[];
   [extra: string]: unknown;
 }
 export interface Room {
@@ -26,7 +28,7 @@ export interface Room {
 }
 export type BedStatus = 'available' | 'occupied' | 'reserved' | 'maintenance';
 export interface Bed { id: string; roomId: string; propertyId: string; label: string; monthlyPrice: number; status: BedStatus }
-export type OwnerRequestStatus = 'new' | 'under_review' | 'accepted' | 'rejected' | 'cancelled' | 'expired';
+export type OwnerRequestStatus = 'new' | 'under_review' | 'accepted' | 'rejected' | 'cancelled' | 'expired' | 'completed' | 'no_show';
 export interface OwnerRequest {
   id: string; kind: 'viewing' | 'booking'; ownerId: string; propertyId: string; roomId?: string; bedId?: string; studentId: string;
   preferredDate: string; preferredTime?: string; occupants: number; durationMonths?: number; message: LText; submittedAt: string;
@@ -41,6 +43,8 @@ export interface OwnerRental {
 export interface PaymentRecord {
   id: string; ownerId: string; rentalId: string; studentId: string; propertyId: string; amountDue: number; amountPaid: number;
   dueDate: string; paidDate?: string; period: string; method?: string; status: 'paid' | 'pending' | 'overdue' | 'partially_paid'; isDemo: boolean; notes?: string;
+  /** backend rent-payment status (due, pending_confirmation, paid, overdue) */
+  apiStatus?: string;
 }
 export interface MaintNote { id: string; kind: 'internal' | 'resolution' | string; text: string; at: string }
 export interface OwnerMaintenance {
@@ -69,4 +73,8 @@ export interface OwnerDB {
   reviews: Review[];
   notifications: OwnerNotif[];
   activities: Activity[];
+  /** server paging and unread count of `notifications` (absent in seed data or when the load failed) */
+  notifMeta?: import('@/lib/api/portal').NotifMeta;
+  /** `GET /landlord/dashboard` (null when it failed to load) */
+  dashboard?: import('@/lib/api/portal').LandlordDashboard | null;
 }

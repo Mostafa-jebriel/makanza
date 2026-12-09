@@ -14,8 +14,11 @@ import { Icon } from '@/components/Icon';
 import { Logo } from '@/components/Logo';
 import { useApp, useI18n } from '@/components/providers/AppProvider';
 import { usePortal } from '@/components/portal/StudentPortal';
-import { BackLink, DemoTag, EmptyState, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
+import { BackLink, EmptyState, Field, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
+import { ApiError } from '@/lib/api/client';
+import { PORTAL_TODAY } from '@/lib/student/api';
 import { Kv, NoRentalState, PF } from './money/shared';
+import { PaymentRefunds } from './PaymentRefunds';
 
 export function Payments() {
   const { t, lt, num, money } = useI18n();
@@ -26,7 +29,7 @@ export function Payments() {
   const title = t('My Rent & Payments', 'الإيجار والمدفوعات');
   const a = api.activeRental();
   const all = api.payments();
-  if (!all.length) return <><PageHead title={title} /><NoRentalState title={t('No payment records', 'مفيش مدفوعات')} body={t('Payments appear here once you have a rental and your landlord records a payment.', 'المدفوعات بتظهر هنا لما يبقى عندك إيجار والمالك يسجّل دفعة.')} /></>;
+  if (!all.length) return <><PageHead title={title} /><NoRentalState title={t('No payment records', 'مفيش مدفوعات')} body={t('Rent payments appear here once you have a rental.', 'المدفوعات بتظهر هنا لما يبقى عندك إيجار.')} /></>;
 
   const fin = a ? api.finance(a.id) : null;
   const cur = fin?.current;
@@ -40,7 +43,7 @@ export function Payments() {
     <>
       <PageHead title={title}
         sub={t('Your own rent payments to your landlord. These are records, not online payments — MAKANZA doesn’t process rent or take commission from it here.', 'مدفوعات إيجارك للمالك بتاعك. دي سجلات، مش دفع أونلاين — مكانزا مش بتحصّل الإيجار ولا بتاخد منه عمولة هنا.')}
-        actions={<DemoTag>{t('Demo payment records', 'سجلات دفع تجريبية')}</DemoTag>} />
+      />
       {a && fin ? (
         <>
           <div className="stats stats-5">
@@ -77,7 +80,8 @@ export function Payments() {
         </div>
         <select className="select" value={f.status} onChange={(e) => setFilter('status', e.target.value)} aria-label={t('Status', 'الحالة')}>
           <option value="">{t('All statuses', 'كل الحالات')}</option>
-          {Object.entries(PAYMENT_STATUS).map(([k, v]) => <option key={k} value={k}>{lt(v.label)}</option>)}
+          {/* D61: partial payment is hidden (the API has none); the status stays defined for a later feature. */}
+          {Object.entries(PAYMENT_STATUS).filter(([k]) => k !== 'partially_paid').map(([k, v]) => <option key={k} value={k}>{lt(v.label)}</option>)}
         </select>
         {rentals.length > 1 && (
           <select className="select" value={rentalF} onChange={(e) => setFilter('rental', e.target.value)} aria-label={t('Rental', 'الإيجار')}>
@@ -137,7 +141,7 @@ export function PaymentDetail({ id }: { id: string }) {
     <>
       {back}
       <PageHead title={<>{t('Payment', 'دفعة')} <span className="num">{x.ref}</span></>} sub={fmt.periodText(x) + ' · ' + lt(pr?.name)}
-        actions={<><StatusPill map={PAYMENT_STATUS} k={x.status} /><DemoTag /></>} />
+        actions={<StatusPill map={PAYMENT_STATUS} k={x.status} />} />
       <div className="grid-2 grid-side-r">
         <section className="c">
           <div className="c-h"><h2>{t('Payment details', 'تفاصيل الدفعة')}</h2></div>
@@ -157,9 +161,12 @@ export function PaymentDetail({ id }: { id: string }) {
               [t('Paid to', 'اتدفع لـ'), lt(l?.name) || '—'],
               [t('Notes', 'ملاحظات'), lt(x.notes) || '—'],
             ]} />
-            {x.status !== 'paid' && (
-              <div className="notice" style={{ marginTop: 14 }}><Icon name="info" /><span>{t('This payment is not complete. Pay your landlord directly as agreed — they record it, and it will show as Paid here. There is no online payment in this version.', 'الدفعة دي لسه مكملتش. ادفع للمالك مباشرة زي ما اتفقتوا — هو بيسجلها وهتظهر «مدفوع» هنا. مفيش دفع أونلاين في النسخة دي.')}</span></div>
-            )}
+            {x.apiStatus === 'pending_confirmation' ? (
+              <div className="notice" style={{ marginTop: 14 }}><Icon name="clock" /><span>{t('You reported this payment. It shows as Paid once your landlord confirms it.', 'إنت بلّغت بالدفعة دي. هتظهر «مدفوع» لما المالك يأكدها.')}</span></div>
+            ) : x.apiStatus === 'due' || x.apiStatus === 'overdue' ? (
+              <ReportPaid id={x.id} />
+            ) : null}
+            <PaymentRefunds payment={x} />
           </div>
         </section>
         <section className="c">
@@ -173,10 +180,10 @@ export function PaymentDetail({ id }: { id: string }) {
                   <p className="muted-s" style={{ margin: '10px 0 4px' }}>{t('For', 'عن')}</p><b>{fmt.periodText(x)} · {lt(pr?.name)} · {fmt.spaceText(r)}</b>
                   <div className="receipt-amt num">{money(x.amountPaid)}</div>
                   <div className="row between muted-s"><span>{x.paidDate ? fmt.fdate(x.paidDate) : ''}</span><span>{x.method ? lt(PAYMENT_METHOD[x.method]) : ''}</span></div>
-                  <p className="receipt-note">{t('Demo receipt — recorded by the landlord, not a tax invoice.', 'إيصال تجريبي — مسجّل من المالك، مش فاتورة ضريبية.')}</p>
+                  <p className="receipt-note">{t('Payment record — not a tax invoice.', 'سجل دفع — مش فاتورة ضريبية.')}</p>
                 </div>
-                <button type="button" className="btn btn-outline btn-block" style={{ marginTop: 12 }} onClick={() => toast(t('Receipt download will be available with the backend', 'تنزيل الإيصال هيبقى متاح مع السيرفر'), 'info')}>
-                  <Icon name="upload" size="sm" />{t('Download receipt', 'تنزيل الإيصال')}
+                <button type="button" className="btn btn-outline btn-block" style={{ marginTop: 12 }} onClick={() => toast(t('Receipt download is not available yet', 'تنزيل الإيصال مش متاح لسه'), 'info')}>
+                  <Icon name="upload" size="sm" />{t('Download receipt', 'تنزيل الإيصال')} <small className="muted-s">· {t('Not available yet', 'مش متاح لسه')}</small>
                 </button>
               </>
             ) : (
@@ -186,5 +193,50 @@ export function PaymentDetail({ id }: { id: string }) {
         </section>
       </div>
     </>
+  );
+}
+
+/** D61: the student reports a payment made directly to the landlord; the landlord confirms or rejects it. */
+function ReportPaid({ id }: { id: string }) {
+  const { t, lt } = useI18n();
+  const { toast } = useApp();
+  const { actions } = usePortal();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [f, setF] = useState({ paidAt: PORTAL_TODAY, method: 'cash', reference: '' });
+  const [err, setErr] = useState('');
+  const submit = () => {
+    if (busy) return;
+    if (!f.paidAt || f.paidAt > PORTAL_TODAY) { setErr(t('Choose the date you paid (not in the future).', 'اختار تاريخ الدفع (مش في المستقبل).')); return; }
+    setBusy(true);
+    actions.reportPayment(id, { paid_at: f.paidAt, method: f.method, reference: f.reference.trim() || undefined }).then(
+      () => { setBusy(false); setOpen(false); toast(t('Payment reported — waiting for your landlord to confirm', 'الدفعة اتبلّغ عنها — مستنيين المالك يأكدها')); },
+      (e: unknown) => { setBusy(false); toast(e instanceof ApiError ? e.field() ?? e.message : t('Could not report the payment', 'مقدرناش نبلّغ بالدفعة'), 'alert'); },
+    );
+  };
+  if (!open) return (
+    <div className="notice" style={{ marginTop: 14 }}><Icon name="info" />
+      <span style={{ flex: 1 }}>{t('Pay your landlord directly as agreed, then report it here. It shows as Paid once they confirm. There is no online payment.', 'ادفع للمالك مباشرة زي ما اتفقتوا، وبعدين بلّغ هنا. هتظهر «مدفوع» لما يأكدها. مفيش دفع أونلاين.')}</span>
+      <button type="button" className="btn btn-primary btn-sm" onClick={() => setOpen(true)}><Icon name="check" size="sm" />{t('I paid this', 'دفعت الدفعة دي')}</button>
+    </div>
+  );
+  return (
+    <form className="fg" style={{ marginTop: 14 }} noValidate onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <Field label={t('Payment date', 'تاريخ الدفع')} htmlFor="rp-date" req error={err}>
+        <input id="rp-date" className="input" type="date" max={PORTAL_TODAY} value={f.paidAt} onChange={(e) => { setF({ ...f, paidAt: e.target.value }); setErr(''); }} />
+      </Field>
+      <Field label={t('Method', 'الطريقة')} htmlFor="rp-method">
+        <select id="rp-method" className="select" value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>
+          {Object.entries(PAYMENT_METHOD).map(([k, v]) => <option key={k} value={k}>{lt(v)}</option>)}
+        </select>
+      </Field>
+      <Field className="full" label={t('Reference', 'رقم المرجع')} htmlFor="rp-ref" hint={t('Optional — e.g. transfer number', 'اختياري — مثلاً رقم التحويل')}>
+        <input id="rp-ref" className="input" maxLength={100} value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} />
+      </Field>
+      <div className="full row" style={{ ['--gap' as string]: '8px' }}>
+        <button type="submit" className={`btn btn-primary ${busy ? 'is-loading' : ''}`} disabled={busy}><Icon name="check" size="sm" />{t('Report payment', 'بلّغ بالدفعة')}</button>
+        <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setOpen(false)}>{t('Cancel', 'إلغاء')}</button>
+      </div>
+    </form>
   );
 }

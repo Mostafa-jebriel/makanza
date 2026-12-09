@@ -13,6 +13,9 @@ import { useApp, useI18n } from '@/components/providers/AppProvider';
 import { usePortal } from '@/components/portal/StudentPortal';
 import { BackLink, EmptyState, PageHead, Pill, PropCell, StatusPill, propImg } from '@/components/portal/ui';
 import { KV } from './req/shared';
+import { tenantBooking } from '@/lib/api/bookings';
+import { ApiError } from '@/lib/api/client';
+import { bookingRequest } from '@/lib/student/sync';
 
 const gap = (v: string) => ({ ['--gap' as string]: v }) as CSSProperties;
 
@@ -20,12 +23,15 @@ const gap = (v: string) => ({ ['--gap' as string]: v }) as CSSProperties;
 interface RFState { status: string; kind: string; q: string }
 const RF0: RFState = { status: 'all', kind: '', q: '' };
 let RF: RFState = { ...RF0 };
-const TABS = ['all', 'open', 'new', 'under_review', 'accepted', 'rejected', 'cancelled', 'expired'];
+const TABS = ['all', 'open', 'new', 'under_review', 'accepted', 'completed', 'rejected', 'cancelled', 'expired', 'no_show'];
+/** Waiting for an answer (the "open" tab). */
+const isOpen = (r: PortalRequest) => r.status === 'new' || r.status === 'under_review';
 
 /** Explanation shown for accepted requests — "a request is not a rental". */
 function useReqStatusText() {
   const { t } = useI18n();
   return (r: PortalRequest) => {
+    if (r.status === 'completed') return r.kind === 'booking' ? t('Completed — the owner recorded a rental from this booking.', 'اكتمل — المالك سجّل إيجار من الحجز ده.') : t('The viewing took place.', 'المعاينة تمت.');
     if (r.status !== 'accepted') return '';
     return r.kind === 'viewing' ? t('Viewing confirmed — this does not reserve the place.', 'المعاينة اتأكدت — ده مش حجز للمكان.')
       : r.rentalLink ? t('Accepted. A rental was later recorded after signing the agreement.', 'اتقبل. وبعدها اتسجل إيجار بعد إمضاء العقد.')
@@ -69,10 +75,10 @@ export function Requests() {
 
   const all = api.requests();
   const q = f.q.toLowerCase();
-  const l = all.filter((r) => (f.status === 'all' || (f.status === 'open' ? api.canCancel(r) : r.status === f.status))
+  const l = all.filter((r) => (f.status === 'all' || (f.status === 'open' ? isOpen(r) : r.status === f.status))
     && (!f.kind || r.kind === f.kind)
     && (!q || (r.id + lt(api.property(r.propertyId)?.name)).toLowerCase().includes(q)));
-  const count = (s: string) => (s === 'all' ? all.length : s === 'open' ? all.filter(api.canCancel).length : all.filter((r) => r.status === s).length);
+  const count = (s: string) => (s === 'all' ? all.length : s === 'open' ? all.filter(isOpen).length : all.filter((r) => r.status === s).length);
 
   return (
     <>
@@ -119,7 +125,16 @@ export function RequestDetail({ id }: { id: string }) {
   const { toast } = useApp();
   const { api, demo, fmt, p, actions, confirm } = usePortal();
   const statusText = useReqStatusText();
-  const r = api.request(id);
+  const base = api.request(id);
+  // Booking detail (`GET /tenant/bookings/{id}`) adds the status history and the rental created from it.
+  const [detail, setDetail] = useState<{ r: PortalRequest | null; error: boolean; attempt: number }>({ r: null, error: false, attempt: 0 });
+  useEffect(() => {
+    if (!id.startsWith('b-')) return;
+    let live = true;
+    tenantBooking(Number(id.slice(2))).then((b) => live && setDetail((d) => ({ ...d, r: bookingRequest(b), error: false })), () => live && setDetail((d) => ({ ...d, error: true })));
+    return () => { live = false; };
+  }, [id, base?.status, detail.attempt]);
+  const r = base && detail.r?.id === base.id ? { ...base, ...detail.r, propertyId: base.propertyId } : base;
   const back = <BackLink href={p('requests')}>{t('Back to requests', 'رجوع للطلبات')}</BackLink>;
 
   if (!r) return (
@@ -135,7 +150,7 @@ export function RequestDetail({ id }: { id: string }) {
   const ownerName = ll ? lt(ll.name) : t('Owner', 'المالك');
   const steps = ['new', 'under_review', 'accepted'];
   const reached = new Set(r.history.map((h) => h[0]));
-  const bad = ['rejected', 'cancelled', 'expired'].includes(r.status);
+  const bad = ['rejected', 'cancelled', 'expired', 'no_show'].includes(r.status);
   const note = statusText(r);
   const rental = r.rentalLink && demo !== 'none' ? api.rental(r.rentalLink) : null;
 
@@ -147,11 +162,18 @@ export function RequestDetail({ id }: { id: string }) {
         `طلب ${r.kind === 'viewing' ? 'المعاينة' : 'الحجز'} لـ«${nameAr}» هيتلغي والمالك هيتبلغ. مينفعش ترجّعه.`),
       label: t('Cancel request', 'الغي الطلب'), danger: true,
       onOk: () => {
-        try { actions.cancelRequest(r.id); toast(t('Request cancelled', 'الطلب اتلغى'), 'close'); }
-        catch { toast(t('This request can no longer be cancelled', 'الطلب ده مينفعش يتلغي'), 'alert'); }
+        actions.cancelRequest(r.id).then(
+          () => toast(t('Request cancelled', 'الطلب اتلغى'), 'close'),
+          (e: unknown) => toast(e instanceof ApiError ? e.field() ?? e.message : t('This request can no longer be cancelled', 'الطلب ده مينفعش يتلغي'), 'alert'),
+        );
       },
     });
   };
+
+  const confirmViewing = () => actions.confirmViewing(r.id).then(
+    () => toast(t('Viewing confirmed', 'المعاينة اتأكدت')),
+    (e: unknown) => toast(e instanceof ApiError ? e.field() ?? e.message : t('Could not confirm the viewing', 'مقدرناش نأكد المعاينة'), 'alert'),
+  );
 
   const rows: [string, string][] = [
     [t('Request type', 'نوع الطلب'), lt(REQUEST_KIND[r.kind])],
@@ -170,6 +192,7 @@ export function RequestDetail({ id }: { id: string }) {
         title={<>{lt(REQUEST_KIND[r.kind])} <span className="num muted" style={{ fontSize: '.6em' }}>{r.id.toUpperCase()}</span></>}
         actions={<>
           <StatusPill map={REQUEST_STATUS} k={r.status} />
+          {api.canConfirm(r) && <button type="button" className="btn btn-primary btn-sm" onClick={confirmViewing}><Icon name="check" size="sm" />{t('Confirm viewing', 'أكد المعاينة')}</button>}
           {api.canCancel(r) && <button type="button" className="btn btn-danger btn-sm" onClick={cancel}><Icon name="close" size="sm" />{t('Cancel request', 'الغي الطلب')}</button>}
         </>}
       />
@@ -194,6 +217,12 @@ export function RequestDetail({ id }: { id: string }) {
           <section className="c">
             <div className="c-h"><h2>{t('Owner response', 'رد المالك')}</h2></div>
             <div className="c-b">
+              {api.canConfirm(r) && <div className="notice" style={{ marginBottom: 12 }}><Icon name="info" /><span>{t('The owner proposed this viewing time — confirm it if it suits you.', 'المالك اقترح ميعاد المعاينة ده — أكده لو مناسبك.')}</span></div>}
+              {r.cancelNote && lt(r.cancelNote) && <p className="muted-s" style={{ marginBottom: 10 }}><b>{t('Cancellation note', 'سبب الإلغاء')}:</b> {lt(r.cancelNote)}</p>}
+              {detail.error && (
+                <p className="muted-s" role="alert" style={{ marginBottom: 10 }}>{t('The full history of this request could not be loaded.', 'معرفناش نحمّل تاريخ الطلب كامل.')}{' '}
+                  <button type="button" className="link" onClick={() => setDetail((d) => ({ ...d, attempt: d.attempt + 1 }))}>{t('Try again', 'حاول تاني')}</button></p>
+              )}
               {r.ownerResponse
                 ? <div className="rv-resp" style={{ margin: 0 }}><b style={{ color: 'var(--cedar)', fontSize: 13 }}>{ownerName} · {fmt.fdate(r.ownerResponse.at)}</b><p style={{ marginTop: 4 }}>{lt(r.ownerResponse.text)}</p></div>
                 : <p className="muted-s">{t('No response yet. Owners usually reply within 1–2 days.', 'لسه مفيش رد. الملاك عادةً بيردوا خلال ١–٢ يوم.')}</p>}
@@ -223,7 +252,7 @@ export function RequestDetail({ id }: { id: string }) {
             {bad
               ? <div className="tl"><span className="dot" style={{ borderColor: 'var(--rust)', color: 'var(--rust)' }}><Icon name="close" size="xs" /></span>
                   <div><b>{lt(REQUEST_STATUS[r.status].label)}</b><small>{fmt.fdate(r.history.find((x) => x[0] === r.status)?.[1])}</small></div></div>
-              : <div className="tl"><span className="dot"><Icon name="doc" size="xs" /></span>
+              : <div className={`tl ${r.status === 'completed' && r.kind === 'booking' ? 'done' : ''}`}><span className="dot"><Icon name={r.status === 'completed' && r.kind === 'booking' ? 'check' : 'doc'} size="xs" /></span>
                   <div><b>{t('Confirmed rental', 'إيجار مؤكد')}</b><small>{r.kind === 'booking' ? t('Only after signing — recorded by the landlord', 'بس بعد الإمضاء — المالك بيسجله') : t('Viewings don’t create rentals', 'المعاينة مش بتعمل إيجار')}</small></div></div>}
           </div></div>
         </section>

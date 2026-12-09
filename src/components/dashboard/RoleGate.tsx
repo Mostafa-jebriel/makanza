@@ -33,12 +33,20 @@ function Card({ icon, title, body, children }: { icon: IconName; title: string; 
  * Guests get a sign-in prompt; other roles get a link to their own dashboard.
  */
 export function RoleGate({ role, children }: { role: Role; children: ReactNode }) {
-  const { i18n, hydrated, user } = useApp();
+  const { i18n, hydrated, user, sessionError, retrySession } = useApp();
   const { t, href } = i18n;
   const roleLabel = useRoleLabel();
   const signOut = useSignOut();
 
   if (!hydrated) return <div className="container" style={{ minHeight: '60vh' }} aria-busy="true" />;
+
+  if (!user && sessionError)
+    return (
+      <Card icon="alert" title={t('We could not check your sign-in', 'مقدرناش نتأكد من تسجيل دخولك')}
+        body={t('The server did not answer. You may still be signed in — try again.', 'السيرفر مردّش. ممكن تكون لسه داخل — حاول تاني.')}>
+        <button type="button" className="btn btn-primary" onClick={retrySession}>{t('Try again', 'حاول تاني')}</button>
+      </Card>
+    );
 
   if (!user)
     return (

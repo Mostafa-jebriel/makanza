@@ -6,14 +6,17 @@
    Requests are not rentals — only recorded rentals appear here.
    ========================================================== */
 import Link from 'next/link';
-import type { CSSProperties } from 'react';
-import { AREA, PAYMENT_STATUS, PROPERTY_TYPE, RENTAL_STATUS, ROOM_TYPE } from '@/lib/portal/labels';
+import { useState, type CSSProperties } from 'react';
+import { AREA, PAYMENT_STATUS, PROPERTY_TYPE, RENTAL_CANCEL_REASON, RENTAL_STATUS, ROOM_TYPE } from '@/lib/portal/labels';
+import { ApiError } from '@/lib/api/client';
 import { daysLeft } from '@/lib/student/api';
 import { Icon } from '@/components/Icon';
-import { useI18n } from '@/components/providers/AppProvider';
+import { useApp, useI18n } from '@/components/providers/AppProvider';
 import { usePortal } from '@/components/portal/StudentPortal';
-import { BackLink, EmptyState, PageHead, StatusPill, propImg } from '@/components/portal/ui';
+import { BackLink, EmptyState, Field, PageHead, StatusPill, propImg } from '@/components/portal/ui';
 import { Kv, LandlordCard, PF, RentalProgress } from './money/shared';
+import { RentalReviews } from './RentalReviews';
+import { RentalContracts } from '@/components/portal/RentalContracts';
 
 const gap = (g: string) => ({ '--gap': g }) as CSSProperties;
 
@@ -82,7 +85,12 @@ export function RentalDetail({ id }: { id: string }) {
           <h1>{lt(pr?.name)}</h1>
           <p className="row muted" style={gap('6px')}><Icon name="pin" size="sm" />{lt(pr?.address)}</p>
           {r.status === 'active' && <RentalProgress r={r} />}
-          {r.cancelNote && lt(r.cancelNote) && <div className="notice" style={{ marginTop: 12 }}><Icon name="info" /><span>{lt(r.cancelNote)}</span></div>}
+          {r.status === 'cancelled' && (r.cancelReason || lt(r.cancelNote)) && (
+            <div className="notice" style={{ marginTop: 12 }}><Icon name="info" /><span>
+              {r.cancelReason && <b>{t('Reason: ', 'السبب: ')}{RENTAL_CANCEL_REASON[r.cancelReason] ? lt(RENTAL_CANCEL_REASON[r.cancelReason]) : r.cancelReason}</b>}
+              {r.cancelReason && lt(r.cancelNote) && <br />}{lt(r.cancelNote)}
+            </span></div>
+          )}
           <div className="pd-kpis">
             <div className="kpi"><small>{t('Monthly rent', 'الإيجار')}</small><b className="num">{money(r.rent)}</b></div>
             <div className="kpi"><small>{t('Deposit', 'التأمين')}</small><b className="num">{r.deposit ? money(r.deposit) : '—'}</b></div>
@@ -102,18 +110,20 @@ export function RentalDetail({ id }: { id: string }) {
               [t('End', 'النهاية'), fmt.fdate(r.end)],
               [t('Monthly rent', 'الإيجار الشهري'), money(r.rent)],
               [t('Deposit', 'التأمين'), r.deposit ? money(r.deposit) : '—'],
-              [t('Agreement signed', 'العقد ممضي'), r.agreementSigned ? t('Yes', 'أيوه') : t('No', 'لأ')],
               [t('Status', 'الحالة'), <StatusPill key="s" map={RENTAL_STATUS} k={r.status} />],
             ]} />
+            {r.status === 'upcoming' && <CancelRental id={r.id} />}
           </div>
         </section>
         <div className="stack" style={gap('20px')}>
           {ll && (
             <section className="c">
               <div className="c-h"><h2>{t('Landlord', 'المالك')}</h2></div>
-              <div className="c-b"><LandlordCard l={ll} compact /></div>
+              <div className="c-b"><LandlordCard l={ll} compact listingId={r.listingId} /></div>
             </section>
           )}
+          {/^\d+$/.test(r.id) && <RentalContracts role="tenant" rentalId={Number(r.id)} />}
+          {(r.status === 'active' || r.status === 'completed') && <RentalReviews r={r} />}
           <section className="c">
             <div className="c-h"><h2>{t('Your payments for this rental', 'مدفوعاتك للإيجار ده')}</h2></div>
             <div className="c-b feed">
@@ -134,5 +144,50 @@ export function RentalDetail({ id }: { id: string }) {
         </div>
       </div>
     </>
+  );
+}
+
+/** D63: a student can cancel a rental only while it is upcoming (the API enforces it too). */
+const STUDENT_REASONS = Object.keys(RENTAL_CANCEL_REASON).filter((k) => k !== 'owner_cancelled');
+function CancelRental({ id }: { id: string }) {
+  const { t, lt } = useI18n();
+  const { toast } = useApp();
+  const { actions } = usePortal();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [f, setF] = useState({ reason: '', note: '' });
+  const [err, setErr] = useState('');
+  const submit = () => {
+    if (busy) return;
+    if (!f.reason) { setErr(t('Choose a reason.', 'اختار السبب.')); document.getElementById('rc-reason')?.focus(); return; }
+    setBusy(true);
+    actions.cancelRental(id, f.reason, f.note.trim() || undefined).then(
+      () => { setBusy(false); setOpen(false); toast(t('Rental cancelled — your landlord has been notified', 'الإيجار اتلغى — المالك اتبلّغ'), 'close'); },
+      (e: unknown) => { setBusy(false); toast(e instanceof ApiError ? e.field() ?? e.message : t('Could not cancel the rental', 'مقدرناش نلغي الإيجار'), 'alert'); },
+    );
+  };
+  if (!open) return (
+    <div className="notice" style={{ marginTop: 14 }}><Icon name="info" />
+      <span style={{ flex: 1 }}>{t('This rental hasn’t started yet. You can still cancel it.', 'الإيجار ده لسه مبدأش. لسه تقدر تلغيه.')}</span>
+      <button type="button" className="btn btn-outline btn-sm" onClick={() => setOpen(true)}><Icon name="close" size="sm" />{t('Cancel rental', 'الغي الإيجار')}</button>
+    </div>
+  );
+  return (
+    <form className="fg" style={{ marginTop: 14 }} noValidate onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <Field className="full" label={t('Reason', 'السبب')} htmlFor="rc-reason" req error={err}>
+        <select id="rc-reason" className="select" value={f.reason} onChange={(e) => { setF({ ...f, reason: e.target.value }); setErr(''); }}>
+          <option value="">{t('Choose…', 'اختار…')}</option>
+          {STUDENT_REASONS.map((k) => <option key={k} value={k}>{lt(RENTAL_CANCEL_REASON[k])}</option>)}
+        </select>
+      </Field>
+      <Field className="full" label={t('Note to the landlord (optional)', 'ملاحظة للمالك (اختياري)')} htmlFor="rc-note">
+        <textarea id="rc-note" className="textarea" rows={3} maxLength={500} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+      </Field>
+      <p className="full muted-s">{t('This can’t be undone. Upcoming rent payments for this rental will be cancelled.', 'مينفعش ترجّعه. الدفعات الجاية للإيجار ده هتتلغي.')}</p>
+      <div className="full row" style={{ ['--gap' as string]: '8px' }}>
+        <button type="submit" className={`btn btn-danger ${busy ? 'is-loading' : ''}`} disabled={busy}><Icon name="close" size="sm" />{t('Cancel rental', 'الغي الإيجار')}</button>
+        <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setOpen(false)}>{t('Keep rental', 'سيب الإيجار')}</button>
+      </div>
+    </form>
   );
 }

@@ -3,23 +3,44 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { TYPES, UNIS, type TypeId, type UniId } from '@/lib/data';
+import { TYPES, type TypeId } from '@/lib/data';
 import { DEMO_TODAY } from '@/lib/listing';
 import { Icon } from '@/components/Icon';
 import { useApp } from '@/components/providers/AppProvider';
 import { AuthShell } from './AuthShell';
 import { gap } from './style';
+import { saveStudentProfile } from '@/lib/api/auth';
+import { fetchUniversities, type RefItem } from '@/lib/api/listings';
+import { ApiError } from '@/lib/api/client';
 
-type Setup = { uni: UniId | 'other'; year: number; types: TypeId[]; budget: number; move: string; gender: '' | 'female' | 'male' };
+type Setup = { uni: number | 'other' | null; year: number; types: TypeId[]; budget: number; move: string; gender: '' | 'female' | 'male' };
 
 export function ProfileSetup() {
-  const { i18n, signIn, toast, user } = useApp();
-  // Keep the account just created at sign-up; only fall back to the demo student when nobody is signed in.
-  const ensureSignedIn = () => { if (!user) signIn(); };
+  const { i18n, toast, user } = useApp();
+  // Profile setup needs the signed-in student (session from sign-up); guests are sent to sign in.
+  const ensureSignedIn = () => { if (!user) router.push(href('/signin')); };
   const { t, lt, num, money, href } = i18n;
   const router = useRouter();
+  /** Saves university + year to `PUT /tenant/student-profile`. Budget, types, move-in and gender have no API field yet. */
+  // Saves the chosen university and year (`PUT /tenant/student-profile`). Faculty is chosen later on the profile page.
+  // Resolves 'saved' or 'skipped' (not a student, or "other"/nothing chosen); API failures throw.
+  const saveProfile = async (): Promise<'saved' | 'skipped'> => {
+    if (user?.role !== 'student' || typeof d.uni !== 'number') return 'skipped';
+    await saveStudentProfile({ university_id: d.uni, year_of_study: d.year });
+    return 'saved';
+  };
+  // Universities from the API (active only).
+  const [unis, setUnis] = useState<{ list: RefItem[]; loading: boolean; error: boolean }>({ list: [], loading: true, error: false });
+  const [unisAttempt, setUnisAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setUnis((x) => ({ ...x, loading: true, error: false }));
+    fetchUniversities().then((list) => live && setUnis({ list, loading: false, error: false }), () => live && setUnis({ list: [], loading: false, error: true }));
+    return () => { live = false; };
+  }, [unisAttempt]);
+  const [saving, setSaving] = useState(false);
   const [step, setStep] = useState(1);
-  const [d, setD] = useState<Setup>({ uni: 'bsu', year: 2, types: ['private'], budget: 5000, move: '2027-02-01', gender: '' });
+  const [d, setD] = useState<Setup>({ uni: null, year: 2, types: ['private'], budget: 5000, move: '2027-02-01', gender: '' });
   const [notify, setNotify] = useState(true);
   const headRef = useRef<HTMLHeadingElement>(null);
   const firstStep = useRef(true);
@@ -33,14 +54,20 @@ export function ProfileSetup() {
   const patch = (p: Partial<Setup>) => setD((s) => ({ ...s, ...p }));
   const toggleType = (k: TypeId) => patch({ types: d.types.includes(k) ? d.types.filter((x) => x !== k) : [...d.types, k] });
   const finish = () => {
-    ensureSignedIn();
-    router.push(href('/dashboard'));
-    toast(t('Profile ready — welcome to MAKANZA!', 'الملف جاهز — أهلاً بيك في مكانزا!'), 'sparkle');
+    if (!user) { ensureSignedIn(); return; }
+    setSaving(true);
+    saveProfile().then(() => {
+      router.push(href('/dashboard'));
+      toast(t('Profile ready — welcome to MAKANZA!', 'الملف جاهز — أهلاً بيك في مكانزا!'), 'sparkle');
+    }, (e: unknown) => {
+      setSaving(false);
+      toast(`${t('Could not save your profile', 'مقدرناش نحفظ الملف')}${e instanceof ApiError ? ` — ${e.field() ?? e.message}` : ''}`, 'alert');
+    });
   };
   const next = () => (step < 3 ? setStep(step + 1) : finish());
   const skip = () => { ensureSignedIn(); };
 
-  const uniOpt = (k: UniId | 'other', icon: 'cap' | 'compass', label: string) => (
+  const uniOpt = (k: number | 'other', icon: 'cap' | 'compass', label: string) => (
     <button key={k} type="button" className={`rtype-opt${d.uni === k ? ' is-on' : ''}`} role="radio" aria-checked={d.uni === k}
       onClick={() => patch({ uni: k })} style={{ flexDirection: 'row', alignItems: 'center', padding: 16 }}>
       <span className="ri"><Icon name={icon} /></span>
@@ -63,7 +90,12 @@ export function ProfileSetup() {
           <h1 className="h2" ref={headRef} tabIndex={-1}>{t('Where do you study?', 'بتدرس فين؟')}</h1>
           <p className="muted" style={{ marginBottom: 24 }}>{t('We’ll show places close to your campus first.', 'هنوريك الأماكن القريبة من جامعتك الأول.')}</p>
           <div className="stack" style={gap(10)} role="radiogroup" aria-label={t('Where do you study?', 'بتدرس فين؟')}>
-            {(Object.keys(UNIS) as UniId[]).map((k) => uniOpt(k, 'cap', lt(UNIS[k])))}
+            {unis.loading && <p className="muted" aria-busy="true">{t('Loading universities…', 'جاري تحميل الجامعات…')}</p>}
+            {unis.error && (
+              <p role="alert" className="muted">{t('Universities could not be loaded.', 'معرفناش نحمّل الجامعات.')}{' '}
+                <button type="button" className="link" onClick={() => setUnisAttempt((n) => n + 1)}>{t('Try again', 'حاول تاني')}</button></p>
+            )}
+            {unis.list.map((u) => uniOpt(u.id, 'cap', u.name))}
             {uniOpt('other', 'compass', t('Other / not a student yet', 'حاجة تانية / لسه مش طالب'))}
           </div>
           <div className="field" style={{ marginTop: 18 }}>
@@ -119,7 +151,7 @@ export function ProfileSetup() {
         ) : (
           <Link href={href('/dashboard')} className="btn btn-ghost" onClick={skip}>{t('Skip', 'تخطي')}</Link>
         )}
-        <button type="button" className="btn btn-primary btn-lg" onClick={next}>
+        <button type="button" className={`btn btn-primary btn-lg${saving ? ' is-loading' : ''}`} onClick={next} disabled={saving}>
           {step < 3 ? t('Continue', 'كمّل') : t('Finish', 'خلصنا')}<Icon name="arrowR" size="sm" />
         </button>
       </div>

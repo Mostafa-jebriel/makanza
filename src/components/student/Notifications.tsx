@@ -10,6 +10,7 @@ import { NOTIF_CAT } from '@/lib/student/seed';
 import type { NotifCat } from '@/lib/student/types';
 import { Icon } from '@/components/Icon';
 import { useApp, useI18n } from '@/components/providers/AppProvider';
+import { ApiError } from '@/lib/api/client';
 import { usePortal } from '@/components/portal/StudentPortal';
 import { EmptyState, PageHead } from '@/components/portal/ui';
 
@@ -20,16 +21,24 @@ const gap = (g: string) => ({ '--gap': g }) as CSSProperties;
 export function Notifications() {
   const { t, lt } = useI18n();
   const { toast } = useApp();
-  const { api, actions, fmt, p } = usePortal();
+  const { api, db, actions, fmt, p } = usePortal();
   const [f, setF] = useState(() => ({ ...NF }));
   const set = (patch: Partial<typeof NF>) => { Object.assign(NF, patch); setF({ ...NF }); };
 
   const all = api.notifications();
   const l = all.filter((n) => (!f.cat || n.cat === f.cat) && (!f.unread || !n.read));
-  const anyUnread = all.some((n) => !n.read);
-  const readAll = () => {
-    actions.readAll(all.map((n) => n.id));
-    toast(t('All marked as read', 'كله اتعلم مقروء'), 'checks');
+  const anyUnread = api.unreadCount() > 0;
+  const readAll = () => actions.readAll().then(
+    () => toast(t('All marked as read', 'كله اتعلم مقروء'), 'checks'),
+    (e: unknown) => toast(e instanceof ApiError ? e.message : t('Could not mark notifications as read', 'مقدرناش نعلّم الإشعارات كمقروءة'), 'alert'),
+  );
+  const meta = db.notifMeta;
+  const [more, setMore] = useState(false);
+  const loadMore = () => {
+    setMore(true);
+    actions.loadMoreNotifications()
+      .catch((e: unknown) => toast(e instanceof ApiError ? e.message : t('Could not load older notifications', 'مقدرناش نحمّل الإشعارات الأقدم'), 'alert'))
+      .finally(() => setMore(false));
   };
 
   return (
@@ -63,19 +72,23 @@ export function Notifications() {
                 <div className="row wrap" style={gap('12px')}>
                   <small className="muted-s">{fmt.fdate(n.at, { day: 'numeric', month: 'short', year: 'numeric' })} · {fmt.rel(n.at)}</small>
                   {n.link && (
-                    <Link href={p(n.link)} className="link" style={{ fontSize: 13.5 }} onClick={() => { if (!n.read) actions.setNotifRead(n.id, true); }}>
+                    <Link href={p(n.link)} className="link" style={{ fontSize: 13.5 }} onClick={() => { if (!n.read) actions.setNotifRead(n.id); }}>
                       {t('Open', 'افتح')}<Icon name="arrowR" size="xs" />
                     </Link>
                   )}
-                  {n.read
-                    ? <button type="button" className="link" style={{ fontSize: 13.5, color: 'var(--olive)' }} onClick={() => actions.setNotifRead(n.id, false)}>{t('Mark as unread', 'علّم كغير مقروء')}</button>
-                    : <button type="button" className="link" style={{ fontSize: 13.5, color: 'var(--olive)' }} onClick={() => actions.setNotifRead(n.id, true)}><Icon name="check" size="xs" />{t('Mark as read', 'علّم كمقروء')}</button>}
+                  {/* The API cannot mark a notification unread, so only "mark as read" is offered. */}
+                  {!n.read && <button type="button" className="link" style={{ fontSize: 13.5, color: 'var(--olive)' }} onClick={() => actions.setNotifRead(n.id)}><Icon name="check" size="xs" />{t('Mark as read', 'علّم كمقروء')}</button>}
                 </div>
               </div>
             </div>
           );
         }) : <EmptyState title={t('You’re all caught up', 'مفيش جديد')} body={t('No notifications in this view.', 'مفيش إشعارات هنا.')} />}
       </div>
+      {meta && meta.page < meta.lastPage && (
+        <div className="row" style={{ justifyContent: 'center', marginTop: 16 }}>
+          <button type="button" className={`btn btn-outline ${more ? 'is-loading' : ''}`} onClick={loadMore} disabled={more}>{t(`Load older notifications (${meta.total - all.length} more)`, `حمّل إشعارات أقدم (${meta.total - all.length} كمان)`)}</button>
+        </div>
+      )}
     </>
   );
 }

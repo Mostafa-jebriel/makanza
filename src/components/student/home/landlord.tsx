@@ -1,12 +1,16 @@
 'use client';
 
-/* Landlord card + "Message landlord" modal (design p-home.js landlordCard, main.js msgLandlord/quickMsg/sendMsg/callNote). */
-import { useCallback, useSyncExternalStore } from 'react';
+/* Landlord card + "Message landlord" modal (design p-home.js landlordCard, main.js msgLandlord/quickMsg/sendMsg/callNote).
+   D65: the message goes to the (listing, student) conversation — reused if it exists, otherwise opened (`POST /conversations`,
+   published listings only). Without a listing there is no button. */
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import type { Landlord } from '@/lib/student/types';
+import { ApiError } from '@/lib/api/client';
+import { fetchConversations, sendMessage, startConversation } from '@/lib/api/messaging';
 import { Icon } from '@/components/Icon';
 import { useApp, useI18n } from '@/components/providers/AppProvider';
 import { usePortal } from '@/components/portal/StudentPortal';
-import { Field, useFakeLoad } from '@/components/portal/ui';
+import { Field } from '@/components/portal/ui';
 
 /* The overlay's body and footer are separate nodes, so the draft lives in a tiny store shared by both. */
 interface Draft { text: string; err: string | null }
@@ -47,14 +51,32 @@ function MsgBody({ d }: { d: DraftStore }) {
   );
 }
 
-function MsgFoot({ d }: { d: DraftStore }) {
+/** Reply in the existing conversation for this listing, or open one (the API allows opening only for a published listing). */
+async function deliver(listingId: number, body: string) {
+  const existing = (await fetchConversations()).find((c) => c.listing?.id === listingId);
+  if (existing) await sendMessage(existing.id, body);
+  else await startConversation(listingId, body);
+}
+
+function MsgFoot({ d, listingId }: { d: DraftStore; listingId: number }) {
   const { t } = useI18n();
   const { toast } = useApp();
   const { closeOverlay } = usePortal();
-  const [loading, run] = useFakeLoad();
+  const [loading, setLoading] = useState(false);
   const send = () => {
-    if (d.get().text.trim().length < 3) { d.set({ err: t('Write a short message.', 'اكتب رسالة قصيرة.') }); focusMsg(); return; }
-    run(() => { closeOverlay(); toast(t('Message sent (demo)', 'الرسالة اتبعتت (تجريبي)'), 'send'); });
+    const text = d.get().text.trim();
+    if (text.length < 3) { d.set({ err: t('Write a short message.', 'اكتب رسالة قصيرة.') }); focusMsg(); return; }
+    if (loading) return;
+    setLoading(true);
+    deliver(listingId, text).then(
+      () => { closeOverlay(); toast(t('Message sent to your landlord', 'الرسالة اتبعتت للمالك'), 'send'); },
+      (e: unknown) => {
+        setLoading(false);
+        const gone = e instanceof ApiError && e.status === 404;
+        toast(gone ? t('You can’t start a new conversation — this listing is no longer public. Call or WhatsApp your landlord instead.', 'مينفعش تبدأ محادثة جديدة — الإعلان مبقاش متاح. كلّم المالك أو ابعتله واتساب.')
+          : e instanceof ApiError ? e.field() ?? e.message : t('Could not send the message', 'مقدرناش نبعت الرسالة'), 'alert');
+      },
+    );
   };
   return (
     <>
@@ -68,13 +90,13 @@ function MsgFoot({ d }: { d: DraftStore }) {
 export function useMessageLandlord() {
   const { t, lt } = useI18n();
   const { openOverlay } = usePortal();
-  return useCallback((l: Landlord) => {
+  return useCallback((l: Landlord, listingId: number) => {
     const d = createDraft();
     openOverlay({
       title: t('Message ', 'رسالة لـ') + lt(l.name),
       sub: t('Sent through MAKANZA. Don’t share payment card details in messages.', 'بتتبعت من خلال مكانزا. متبعتش بيانات كارت في الرسايل.'),
       body: <MsgBody d={d} />,
-      foot: <MsgFoot d={d} />,
+      foot: <MsgFoot d={d} listingId={listingId} />,
     });
   }, [openOverlay, t, lt]);
 }
@@ -84,7 +106,7 @@ function LandlordAvatar({ initials, size }: { initials: string; size: number }) 
   return <span className="av" aria-hidden="true" style={{ width: size, height: size, fontSize: Math.round(size * 0.36), background: 'var(--cedar)', color: 'var(--linen)' }}>{initials}</span>;
 }
 
-export function LandlordCard({ l, compact }: { l: Landlord | null; compact?: boolean }) {
+export function LandlordCard({ l, compact, listingId }: { l: Landlord | null; compact?: boolean; listingId?: number }) {
   const { t, lt } = useI18n();
   const { toast } = useApp();
   const message = useMessageLandlord();
@@ -107,7 +129,7 @@ export function LandlordCard({ l, compact }: { l: Landlord | null; compact?: boo
         )}
       </div>
       <div className="ll-acts">
-        <button type="button" className="btn btn-cedar btn-sm" onClick={() => message(l)}><Icon name="chat" size="sm" />{t('Message', 'رسالة')}</button>
+        {listingId && <button type="button" className="btn btn-cedar btn-sm" onClick={() => message(l, listingId)}><Icon name="chat" size="sm" />{t('Message', 'رسالة')}</button>}
         {l.phone && (
           <a className="btn btn-outline btn-sm" href={`tel:${l.phone.replace(/\s/g, '')}`} onClick={() => toast(t('Calling ', 'بيتصل بـ ') + l.phone, 'phone')}>
             <Icon name="phone" size="sm" />{t('Call', 'اتصال')}

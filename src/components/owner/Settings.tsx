@@ -2,6 +2,8 @@
 
 /* Owner settings (design B2 p-more.js ROUTES['account-settings']): language, notification preferences,
    password-change UI (demo — nothing is stored) and account actions. */
+import { updatePassword } from '@/lib/api/auth';
+import { ApiError } from '@/lib/api/client';
 import { useState } from 'react';
 import { Icon } from '@/components/Icon';
 import { useApp, useI18n } from '@/components/providers/AppProvider';
@@ -83,8 +85,8 @@ export function OwnerSettings() {
               <span className="switch"><input type="checkbox" aria-label={t('Two-step verification', 'التحقق بخطوتين')} checked={prefs['2fa'] ?? true} onChange={(e) => toggle('2fa', e.target.checked)} /></span>
             </div>
             <div className="set-row">
-              <span><b>{t('Download my data', 'تنزيل بياناتي')}</b><br /><small className="muted-s">{t('Properties, rentals and payment records.', 'العقارات والإيجارات والمدفوعات.')}</small></span>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => toast(t('Demo action — needs a backend', 'أكشن تجريبي — محتاج سيرفر'), 'info')}><Icon name="upload" size="sm" />{t('Request', 'اطلب')}</button>
+              <span><b>{t('Download my data', 'تنزيل بياناتي')}</b><br /><small className="muted-s">{t('Properties, rentals and payment records.', 'العقارات والإيجارات والمدفوعات.')} · {t('Not available yet', 'مش متاح لسه')}</small></span>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => toast(t('Data export is not available yet', 'تنزيل البيانات مش متاح لسه'), 'info')}><Icon name="upload" size="sm" />{t('Request', 'اطلب')}</button>
             </div>
             <div className="set-row">
               <span><b>{t('Log out', 'تسجيل الخروج')}</b><br /><small className="muted-s">{t('Sign out of your owner account on this device.', 'اخرج من حساب المالك على الجهاز ده.')}</small></span>
@@ -126,15 +128,21 @@ function PasswordForm() {
     const first = Object.keys(er)[0];
     if (first) { document.getElementById('pw-' + first)?.focus(); return; }
     run(() => {
-      setF(EMPTY);
-      toast(t('Password update sent to the auth provider (demo — nothing stored)', 'تغيير الباسورد اتبعت لنظام الدخول (تجريبي — مفيش حاجة اتخزنت)'), 'lock');
+      updatePassword(f.cur, f.nw).then(
+        () => { setF(EMPTY); toast(t('Password updated', 'الباسورد اتغير'), 'lock'); },
+        (e: unknown) => {
+          const ae = e instanceof ApiError ? e : null;
+          if (ae?.errors.current_password) setErr({ cur: ae.field('current_password') });
+          else toast(ae?.field() ?? t('Could not update the password', 'مقدرناش نغير الباسورد'), 'alert');
+        },
+      );
     });
   };
 
   return (
     <section className="c set-sec">
       <h3>{t('Change password', 'تغيير الباسورد')}</h3>
-      <p className="muted-s">{t('UI only — passwords are handled securely by the authentication provider, never stored here.', 'واجهة بس — الباسورد بيتعامل معاه نظام تسجيل الدخول بأمان، ومش بيتخزن هنا.')}</p>
+      <p className="muted-s">{t('Sent to the MAKANZA API (`PUT /me/password`); passwords are never stored in the browser.', 'بيتبعت لسيرفر مكانزا؛ الباسورد عمره ما بيتخزن في المتصفح.')}</p>
       <form className="stack" style={{ ['--gap' as string]: '14px', marginTop: 14 }} noValidate autoComplete="off" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <Field label={t('Current password', 'الباسورد الحالي')} htmlFor="pw-cur" error={err.cur}>
           <input id="pw-cur" className="input" type="password" autoComplete="current-password" value={f.cur} onChange={set('cur')} />

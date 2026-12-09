@@ -13,13 +13,31 @@ export interface Owner { name: LText; verified: boolean; since: number; reply: L
 export interface Bed { n: number; av: boolean }
 export interface Unit { id: string; kind: 'room' | 'apartment'; type: TypeId; price: number; status: 'available' | 'occupied'; name: LText; note: LText; beds?: Bed[] }
 export interface Listing {
+  /** Public id: the backend listing slug (sample data: p1…p9). */
   id: string; type: TypeId; area: AreaId; uni: UniId; walk: number; mode: 'walk' | 'bus'; price: number;
   furnished: 'full' | 'partial' | 'none'; bills: boolean; verified: boolean; isNew: boolean; gender: 'female' | 'male' | 'any';
-  owner: string; added: string; avail: string; imgs: ImgName[]; title: LText; desc: LText; amen: AmenityId[]; units: Unit[];
+  /** Bundled photo names or absolute image URLs from the API. */
+  owner: string; added: string; avail: string; imgs: string[]; title: LText; desc: LText; amen: AmenityId[]; units: Unit[];
   /** free rooms/beds, derived */
   spaces: number;
   /** sample "requests this week", derived */
   req: number;
+  /* ---- set when the listing comes from the Laravel API ---- */
+  /** numeric `rental_listings.id` (favorites, bookings, conversations) */
+  apiId?: number;
+  /** real location name (replaces the fixed AREAS label) */
+  areaLabel?: LText;
+  /** Backend location id of the property (API listings). */
+  locationId?: number;
+  /** owner summary from the API (replaces OWNERS[owner]) */
+  ownerData?: Owner;
+  /** every amenity from the API, including ones without a local icon */
+  amenNames?: LText[];
+  rating?: { average: number | null; count: number };
+  featured?: boolean;
+  currency?: string;
+  deposit?: number;
+  nearby?: { name: string; category: string; minutes: number | null; meters: number | null }[];
 }
 export interface Testimonial { name: LText; meta: LText; rating: number; text: LText }
 export type RequestStatus = 'pending' | 'review' | 'scheduled' | 'declined' | 'confirmed';
@@ -133,13 +151,26 @@ const RAW_LISTINGS: Omit<Listing, 'spaces' | 'req'>[] = [
 /* sample popularity (requests this week) — demonstration only */
 const REQ_WEEK: Record<string, number> = { p1:14, p2:9, p3:18, p4:6, p5:11, p6:3, p7:12, p8:5, p9:2 };
 
-export const LISTINGS: Listing[] = RAW_LISTINGS.map(p => ({
+/** Bundled sample listings — used only by the /design-system reference page. */
+export const SAMPLE_LISTINGS: Listing[] = RAW_LISTINGS.map(p => ({
   ...p,
   spaces: p.units.reduce((n,u) => n + (u.beds ? u.beds.filter(b=>b.av).length : (u.status==='available'?1:0)), 0),
   req: REQ_WEEK[p.id] || 0,
 }));
-export const TOP_REQ = LISTINGS.slice().sort((a,b)=>b.req-a.req).slice(0,3).map(p=>p.id);
-export const byId = (id: string) => LISTINGS.find(p => p.id === id);
+
+/**
+ * Live listings loaded from the API in this browser session (filled by `lib/api/listings.ts`).
+ * Lookups by id (slug) go through `byId`.
+ */
+export const LISTINGS: Listing[] = [];
+export function registerListings(xs: Listing[]) {
+  for (const x of xs) {
+    const k = LISTINGS.findIndex((p) => p.id === x.id);
+    if (k >= 0) LISTINGS[k] = x; else LISTINGS.push(x);
+  }
+}
+export const byId = (id: string): Listing | undefined => LISTINGS.find(p => p.id === id);
+export const sampleById = (id: string) => SAMPLE_LISTINGS.find(p => p.id === id);
 
 export const TESTIMONIALS: Testimonial[] = [
   { name:L('Salma A.','سلمى أ.'), meta:L('Pharmacy student · Beni Suef University','طالبة صيدلة · جامعة بني سويف'), rating:5,

@@ -2,6 +2,9 @@
 
 /* Owner notifications (design B2 p-more.js ROUTES.notifications): category chips, unread-only switch,
    mark one / all as read, open → mark read + navigate. */
+import { fetchNotificationsPage, readAllNotifications, readNotification } from '@/lib/api/portal';
+import { ApiError } from '@/lib/api/client';
+import { toOwnerNotif } from '@/lib/owner/sync';
 import Link from 'next/link';
 import { useState } from 'react';
 import { NOTIF_CATEGORY } from '@/lib/portal/labels';
@@ -33,10 +36,32 @@ export function OwnerNotifications() {
   const setUnread = (v: boolean) => { NF.unread = v; setUnreadState(v); };
 
   const l = db.notifications.filter((n) => (!cat || n.category === cat) && (!unread || !n.read)).sort((a, b) => b.at.localeCompare(a.at));
-  const markRead = (id: string) => actions.mutate((d) => { const n = d.notifications.find((x) => x.id === id); if (n) n.read = true; });
+  const markRead = (id: string) => {
+    actions.mutate((d) => {
+      const n = d.notifications.find((x) => x.id === id);
+      if (n && !n.read) { n.read = true; if (d.notifMeta) d.notifMeta.unread = Math.max(0, d.notifMeta.unread - 1); }
+    });
+    void readNotification(id).catch(() => actions.reload());
+  };
+  // `read-all` covers every page on the server; the success message waits for it.
   const readAll = () => {
-    actions.mutate((d) => d.notifications.forEach((n) => { n.read = true; }));
-    toast(t('All notifications marked as read', 'كل الإشعارات اتعلمت كمقروءة'), 'checks');
+    actions.mutate((d) => { d.notifications.forEach((n) => { n.read = true; }); if (d.notifMeta) d.notifMeta.unread = 0; });
+    readAllNotifications().then(
+      () => toast(t('All notifications marked as read', 'كل الإشعارات اتعلمت كمقروءة'), 'checks'),
+      (e: unknown) => { void actions.reload(); toast(e instanceof ApiError ? e.message : t('Could not mark notifications as read', 'مقدرناش نعلّم الإشعارات كمقروءة'), 'alert'); },
+    );
+  };
+  const meta = db.notifMeta;
+  const [more, setMore] = useState(false);
+  const loadMore = () => {
+    if (!meta) return;
+    setMore(true);
+    fetchNotificationsPage(meta.page + 1).then(({ items, meta: next }) => actions.mutate((d) => {
+      const have = new Set(d.notifications.map((n) => n.id));
+      d.notifications.push(...items.filter((n) => !have.has(n.id)).map((n) => toOwnerNotif(n, Number(d.owner.id))));
+      d.notifMeta = next;
+    }), (e: unknown) => toast(e instanceof ApiError ? e.message : t('Could not load older notifications', 'مقدرناش نحمّل الإشعارات الأقدم'), 'alert'))
+      .finally(() => setMore(false));
   };
 
   return (
@@ -85,6 +110,11 @@ export function OwnerNotifications() {
           );
         }) : <EmptyState title={t('You’re all caught up', 'مفيش جديد')} body={t('No notifications in this view.', 'مفيش إشعارات هنا.')} />}
       </div>
+      {meta && meta.page < meta.lastPage && (
+        <div className="row" style={{ justifyContent: 'center', marginTop: 16 }}>
+          <button type="button" className={`btn btn-outline ${more ? 'is-loading' : ''}`} onClick={loadMore} disabled={more}>{t(`Load older notifications (${meta.total - db.notifications.length} more)`, `حمّل إشعارات أقدم (${meta.total - db.notifications.length} كمان)`)}</button>
+        </div>
+      )}
     </>
   );
 }

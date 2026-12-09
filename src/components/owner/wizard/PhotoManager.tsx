@@ -1,7 +1,7 @@
 'use client';
 
-/* Photo manager (design B2 p-wizard.js photoManager): upload zone, thumbnails with progress,
-   reorder (buttons + drag & drop), cover selection and removal. */
+/* Wizard photo manager (design B2 p-wizard.js photoManager): pick zone, thumbnails, reorder (buttons + drag & drop),
+   cover selection and removal. Photos stay in the browser until the property is saved, then they are uploaded. */
 import { useRef, useState } from 'react';
 import { Icon } from '@/components/Icon';
 import { useApp } from '@/components/providers/AppProvider';
@@ -47,9 +47,9 @@ export function PhotoManager({ list, coverId, onFiles, onSet, onCover }: PhotoMa
         onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDropOver(true); } }}
         onDragLeave={() => setDropOver(false)}
         onDrop={(e) => { setDropOver(false); if (e.dataTransfer.files.length) { e.preventDefault(); onFiles(e.dataTransfer.files); } }}>
-        <input ref={input} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) onFiles(e.target.files); e.target.value = ''; }} />
+        <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(e) => { if (e.target.files) onFiles(e.target.files); e.target.value = ''; }} />
         <Icon name="upload" /><b style={{ color: 'var(--cedar)' }}>{t('Drop photos here or click to upload', 'اسحب الصور هنا أو دوس للرفع')}</b>
-        <span className="muted-s">{t('JPG or PNG · up to 10 MB each · at least one photo per room recommended', 'JPG أو PNG · لحد ١٠ ميجا للصورة · يفضل صورة لكل أوضة')}</span>
+        <span className="muted-s">{t('JPG, PNG or WebP · up to 5 MB each · at least 800×600 · up to 20 photos · uploaded when you save', 'JPG أو PNG أو WebP · لحد ٥ ميجا للصورة · ٨٠٠×٦٠٠ على الأقل · لحد ٢٠ صورة · بتترفع لما تحفظ')}</span>
         <span className="btn btn-outline btn-sm" style={{ pointerEvents: 'none' }}><Icon name="image" size="sm" />{t('Choose files', 'اختار صور')}</span>
       </label>
       {list.length ? (

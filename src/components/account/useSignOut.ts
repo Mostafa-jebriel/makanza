@@ -10,7 +10,6 @@ export function useSignOut() {
   const router = useRouter();
   return useCallback(() => {
     router.push(i18n.href('/'));
-    signOut();
-    toast(i18n.t('Signed out', 'خرجت من حسابك'), 'logout');
+    void signOut().then(() => toast(i18n.t('Signed out', 'خرجت من حسابك'), 'logout'));
   }, [router, i18n, signOut, toast]);
 }

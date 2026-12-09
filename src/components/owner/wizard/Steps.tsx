@@ -5,13 +5,14 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { Icon, type IconName } from '@/components/Icon';
 import { useApp } from '@/components/providers/AppProvider';
 import { Field, Pill } from '@/components/portal/ui';
-import { AREA, BED_STATUS, FACILITY, FURNISHING, PRICING_MODE, PROPERTY_TYPE, ROOM_TYPE, UNIVERSITY, UTILITY } from '@/lib/portal/labels';
-import { imgSrc } from '@/lib/listing';
+import { BED_STATUS, FACILITY, FURNISHING, PRICING_MODE, PROPERTY_TYPE, ROOM_TYPE, UNIVERSITY, UTILITY } from '@/lib/portal/labels';
 import type { BedStatus } from '@/lib/owner/types';
 import type { LText } from '@/lib/i18n';
 import { useOwner } from '@/components/owner/OwnerPortal';
 import { PhotoManager } from './PhotoManager';
-import { WZ, bump, modeForType, newRoom, simulateUpload, wuid, type NumIn, type WzData, type WzRoom } from './store';
+import { IMAGE_MAX_PER_UPLOAD } from '@/lib/api/owner';
+import { useSearchRefs } from '@/lib/api/useListings';
+import { WZ, bump, modeForType, newRoom, addPhotoFiles, wuid, type NumIn, type WzData, type WzRoom } from './store';
 
 const gap = (g: string, extra?: CSSProperties) => ({ ['--gap' as string]: g, ...extra }) as CSSProperties;
 const PTYPE_ICON: Record<string, IconName> = { full_apartment: 'building', shared_apartment: 'home', private_rooms: 'bed', shared_rooms: 'users', shared_beds: 'bunk' };
@@ -31,10 +32,24 @@ function useEdit() {
   return { d, set, setRoom, clear, err: (k: string) => WZ.errors[k] ?? null };
 }
 
+/** Area options = the API's active locations (`/locations`), never the site's fixed sample list (Stage B G1).
+    The wizard stores the chosen location id in `d.area`. */
+function useAreaOptions() {
+  const i18n = useApp().i18n;
+  const refs = useSearchRefs(i18n.lang);
+  const byId = new Map(refs.locs.map((x) => [x.id, x]));
+  const locs = refs.locs.filter((x) => x.type !== 'country').map((x) => {
+    const parent = x.parent_id != null ? byId.get(x.parent_id) : undefined;
+    return { id: String(x.id), label: parent && parent.type !== 'country' ? `${parent.name} — ${x.name}` : x.name };
+  }).sort((a, b) => a.label.localeCompare(b.label, i18n.lang));
+  return { refs, locs };
+}
+
 /* ---------- 1 · Basic ---------- */
 export function StepBasic() {
   const { t, lt } = useApp().i18n;
   const { d, set, err } = useEdit();
+  const { refs, locs } = useAreaOptions();
   return (
     <div className="fg">
       <Field className="full" label={t('Property name', 'اسم العقار')} htmlFor="wz-name" req error={err('name')}>
@@ -57,8 +72,12 @@ export function StepBasic() {
       <Field label={t('University nearby', 'الجامعة القريبة')} htmlFor="wz-uni">
         <select id="wz-uni" className="select" value={d.university} onChange={(e) => set('university', e.target.value)}><Options map={UNIVERSITY} /></select>
       </Field>
-      <Field label={t('Area / neighbourhood', 'المنطقة')} htmlFor="wz-area">
-        <select id="wz-area" className="select" value={d.area} onChange={(e) => set('area', e.target.value)}><Options map={AREA} /></select>
+      <Field label={t('Area / neighbourhood', 'المنطقة')} htmlFor="wz-area" req error={err('area')}>
+        <select id="wz-area" className="select" value={locs.some((x) => x.id === d.area) ? d.area : ''} disabled={refs.loading || refs.error} onChange={(e) => set('area', e.target.value)}>
+          <option value="">{refs.loading ? t('Loading areas…', 'بنحمّل المناطق…') : t('Choose the area', 'اختار المنطقة')}</option>
+          {locs.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+        </select>
+        {refs.error && <button type="button" className="btn btn-link btn-sm" onClick={refs.retry}>{t('Could not load the areas — retry', 'مقدرناش نحمّل المناطق — حاول تاني')}</button>}
       </Field>
       <Field className="full" label={t('Property address', 'العنوان')} htmlFor="wz-addr" req error={err('address')}>
         <input id="wz-addr" className="input" value={d.address} onChange={(e) => set('address', e.target.value)} placeholder={t('Street, building number, landmark', 'الشارع، رقم العمارة، علامة مميزة')} />
@@ -315,20 +334,17 @@ export function StepPhotos() {
   const { i18n, toast } = useApp();
   const { t } = i18n;
   const { d, err, clear } = useEdit();
-  const sample = () => {
-    (['living', 'kitchen', 'hero', 'bath', 'twin'] as const).forEach((k) => d.photos.push({ id: wuid('ph'), src: imgSrc(k) }));
-    if (!d.coverPhotoId) d.coverPhotoId = d.photos[0].id;
-    clear('photos'); bump();
-    toast(t('Sample photos added', 'الصور التجريبية اتضافت'), 'image');
-  };
   return (
     <>
       {err('photos') && <Field error={err('photos')}>{null}</Field>}
       <PhotoManager list={d.photos} coverId={d.coverPhotoId}
-        onFiles={(files) => { clear('photos'); simulateUpload(d, files, () => toast(t('Photo uploaded (stored locally for this demo)', 'الصورة اترفعت (محفوظة محلياً للتجربة)'), 'image')); }}
+        onFiles={(files) => { clear('photos'); addPhotoFiles(d, files, (added, rejected, over) => {
+          if (added) toast(t(added === 1 ? 'Photo added — it is uploaded when you save the property' : `${added} photos added — they are uploaded when you save the property`, added === 1 ? 'الصورة اتضافت — هتترفع لما تحفظ العقار' : `${i18n.num(added)} صور اتضافت — هتترفع لما تحفظ العقار`), 'image');
+          if (rejected) toast(t(`${rejected} file(s) skipped — use JPG, PNG or WebP up to 5 MB`, `${i18n.num(rejected)} ملف اتشال — استخدم JPG أو PNG أو WebP لحد ٥ ميجا`), 'alert');
+          if (over) toast(t(`Up to ${IMAGE_MAX_PER_UPLOAD} photos here — add more from the property page after saving`, `لحد ${i18n.num(IMAGE_MAX_PER_UPLOAD)} صورة هنا — ضيف الباقي من صفحة العقار بعد الحفظ`), 'alert');
+        }); }}
         onSet={(l) => { d.photos = l; bump(); }}
         onCover={(id) => { d.coverPhotoId = id; bump(); }} />
-      <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 12 }} onClick={sample}><Icon name="image" size="sm" />{t('Use sample photos (demo)', 'استخدم صور تجريبية')}</button>
     </>
   );
 }
@@ -338,6 +354,7 @@ export function StepReview({ go }: { go: (i: number) => void }) {
   const { t, lt, num, money } = useApp().i18n;
   const { fdate } = useOwner().fmt;
   const d = WZ.data!;
+  const areaLocs = useAreaOptions().locs;
   const perProp = d.pricingMode === 'per_property';
   const totalBeds = d.rooms.reduce((s, r) => s + r.beds.length, 0);
   const icons: IconName[] = ['home', 'layers', 'door', 'wallet', 'image'];
@@ -355,7 +372,7 @@ export function StepReview({ go }: { go: (i: number) => void }) {
     <>
       <div className="notice" style={{ marginBottom: 16 }}><Icon name="info" /><span>{t('Submitting sends your listing to the MAKANZA team for approval. It is not published until it’s approved. You can also save it as a draft.', 'الإرسال بيبعت الإعلان لفريق مكانزا للمراجعة. مش هيتنشر غير بعد الموافقة. وتقدر تحفظه مسودة.')}</span></div>
       <Sec i={0} title={t('Basic information', 'البيانات الأساسية')}>
-        <Kv rows={[[t('Name', 'الاسم'), d.name], [t('Type', 'النوع'), lt(PROPERTY_TYPE[d.type])], [t('University', 'الجامعة'), lt(UNIVERSITY[d.university])], [t('Area', 'المنطقة'), lt(AREA[d.area])],
+        <Kv rows={[[t('Name', 'الاسم'), d.name], [t('Type', 'النوع'), lt(PROPERTY_TYPE[d.type])], [t('University', 'الجامعة'), lt(UNIVERSITY[d.university])], [t('Area', 'المنطقة'), areaLocs.find((x) => x.id === d.area)?.label ?? ''],
           [t('Address', 'العنوان'), d.address], [t('Phone', 'الرقم'), <span key="ph" dir="ltr">{d.phone}</span>], [t('Map pin', 'الخريطة'), d.pin ? t('Set', 'متحدد') : t('Not set', 'مش متحدد')]]} />
       </Sec>
       <Sec i={1} title={t('Property details', 'التفاصيل')}>

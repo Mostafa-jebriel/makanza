@@ -1,15 +1,18 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { NOTIFS_SEED, REQUESTS_SEED, type Notif, type RentalRequest } from '@/lib/data';
 import { makeI18n, type I18n, type Lang } from '@/lib/i18n';
-import { DEMO_STUDENT, accountExists, authenticate, normalizeEmail, normalizePhone, toSession, type Account, type SessionUser } from '@/lib/auth';
+import type { SessionUser } from '@/lib/auth';
+import { ApiError, setApiLang } from '@/lib/api/client';
+import * as authApi from '@/lib/api/auth';
+import { addFavorite, fetchFavorites, removeFavorite } from '@/lib/api/listings';
+import { byId } from '@/lib/data';
 import { Icon, type IconName } from '@/components/Icon';
 
 /**
- * Client-side app state for the demo: favourites, signed-in demo user, requests and notifications.
- * Persisted in localStorage (same `mkz_` keys as the prototype). There is no backend yet — every
- * mutation goes through this provider, so swapping it for API calls later is a contained change.
+ * Client-side app state: language, the signed-in user (Laravel Sanctum session, `GET /me`),
+ * the student's favourites (`/tenant/favorites`), toasts and the modal. Only UI preferences
+ * (the demo banner) are kept in localStorage; no credentials or tokens are stored in the browser.
  */
 
 type ToastItem = { id: number; msg: string; icon: IconName; action?: [href: string, label: string]; out?: boolean };
@@ -19,24 +22,25 @@ interface AppState {
   hydrated: boolean;
   /** Signed-in person (with role) or null for guests. */
   user: SessionUser | null;
-  /** Accounts created through sign-up (demo: stored in this browser). */
-  accounts: Account[];
+  /** `GET /me` failed for a reason other than 401 (network, 5xx): the sign-in state is unknown, not "guest" (Stage B G2). */
+  sessionError: boolean;
+  /** Ask `GET /me` again after a session check failure. */
+  retrySession: () => void;
+  /** Saved listing ids (slugs) of the signed-in student. */
   favs: Set<string>;
-  requests: RentalRequest[];
-  notifs: Notif[];
+  /** Loading the saved list failed (`favs` is then not the real list). */
+  favsError: boolean;
+  /** Load the saved list again. */
+  reloadFavs: () => void;
   demoBar: boolean;
-  /** Sign in as the given session (default: the demo student). */
-  signIn: (u?: SessionUser) => void;
-  /** Check email/phone + password against demo and registered accounts. */
-  login: (by: 'email' | 'phone', id: string, password: string) => SessionUser | null;
-  /** Create an account and sign in. Returns the duplicate field on conflict. */
-  register: (a: Omit<Account, 'id'>) => { ok: true; user: SessionUser } | { ok: false; taken: 'email' | 'phone' };
-  signOut: () => void;
+  /** Sign in with email + password (`POST /login`). Throws ApiError. */
+  login: (email: string, password: string, remember?: boolean) => Promise<SessionUser>;
+  /** Create an account (`POST /register`, cookie session starts). Throws ApiError. */
+  register: (a: authApi.RegisterInput) => Promise<SessionUser>;
+  /** Re-read `GET /me` (after profile changes). 401 → signed out (null); other failures throw and keep the user. */
+  refreshUser: () => Promise<SessionUser | null>;
+  signOut: () => Promise<void>;
   toggleFav: (id: string) => void;
-  addRequest: (r: RentalRequest, n: Notif) => void;
-  cancelRequest: (id: string) => void;
-  markRead: (id: number) => void;
-  markAllRead: () => void;
   hideDemo: () => void;
   toast: (msg: string, icon?: IconName, action?: [string, string]) => void;
   openModal: (content: ReactNode) => void;
@@ -45,57 +49,37 @@ interface AppState {
 
 const Ctx = createContext<AppState | null>(null);
 
-const store = {
-  get<T>(k: string, d: T): T {
-    try {
-      const v = localStorage.getItem('mkz_' + k);
-      return v ? (JSON.parse(v) as T) : d;
-    } catch {
-      return d;
-    }
-  },
-  set(k: string, v: unknown) {
-    try {
-      localStorage.setItem('mkz_' + k, JSON.stringify(v));
-    } catch {
-      /* storage unavailable (private mode) — state stays in memory */
-    }
-  },
-};
-
-const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
-
 export function AppProvider({ lang, children }: { lang: Lang; children: ReactNode }) {
   const i18n = useMemo(() => makeI18n(lang), [lang]);
+  setApiLang(lang);
   const [hydrated, setHydrated] = useState(false);
   const [user, setUser] = useState<SessionUser | null>(null);
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [favs, setFavs] = useState<Set<string>>(() => new Set(['p4', 'p5', 'p7']));
-  const [requests, setRequests] = useState<RentalRequest[]>(() => clone(REQUESTS_SEED));
-  const [notifs, setNotifs] = useState<Notif[]>(() => clone(NOTIFS_SEED));
+  const [sessionError, setSessionError] = useState(false);
+  const [sessionAttempt, setSessionAttempt] = useState(0);
+  const [favs, setFavs] = useState<Set<string>>(() => new Set());
   const [demoBar, setDemoBar] = useState(true);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [modal, setModal] = useState<ReactNode>(null);
   const toastId = useRef(0);
 
-  // Load persisted state after mount (keeps server and first client render identical).
+  // Restore the server session after mount (keeps server and first client render identical).
   useEffect(() => {
-    const saved = store.get<SessionUser | boolean | null>('user', null);
-    // older prototype builds stored `true` — treat that as the demo student
-    setUser(saved === true ? DEMO_STUDENT : saved && typeof saved === 'object' ? saved : null);
-    setAccounts(store.get<Account[]>('accounts', []));
-    setFavs(new Set(store.get<string[]>('favs', ['p4', 'p5', 'p7'])));
-    setRequests(store.get('requests', null) ?? clone(REQUESTS_SEED));
-    setNotifs(store.get('notifs', null) ?? clone(NOTIFS_SEED));
-    setDemoBar(store.get('demoBar', true));
-    setHydrated(true);
-  }, []);
+    try { setDemoBar(localStorage.getItem('mkz_demoBar') !== 'false'); } catch { /* storage blocked */ }
+    authApi.me()
+      .then((u) => { setUser(authApi.toSession(u)); setSessionError(false); })
+      .catch((e: unknown) => { setUser(null); setSessionError(!(e instanceof ApiError && e.status === 401)); })
+      .finally(() => setHydrated(true));
+  }, [sessionAttempt]);
 
-  useEffect(() => { if (hydrated) store.set('user', user); }, [user, hydrated]);
-  useEffect(() => { if (hydrated) store.set('accounts', accounts); }, [accounts, hydrated]);
-  useEffect(() => { if (hydrated) store.set('favs', [...favs]); }, [favs, hydrated]);
-  useEffect(() => { if (hydrated) store.set('requests', requests); }, [requests, hydrated]);
-  useEffect(() => { if (hydrated) store.set('notifs', notifs); }, [notifs, hydrated]);
+  // Favourites belong to students only.
+  const [favsError, setFavsError] = useState(false);
+  const [favsAttempt, setFavsAttempt] = useState(0);
+  const reloadFavs = useCallback(() => setFavsAttempt((n) => n + 1), []);
+  useEffect(() => {
+    setFavsError(false);
+    if (user?.role !== 'student') { setFavs(new Set()); return; }
+    fetchFavorites().then((xs) => setFavs(new Set(xs.map((x) => x.id))), () => setFavsError(true));
+  }, [user, favsAttempt]);
 
   const toast = useCallback<AppState['toast']>((msg, icon = 'check', action) => {
     const id = ++toastId.current;
@@ -107,16 +91,21 @@ export function AppProvider({ lang, children }: { lang: Lang; children: ReactNod
   const { t, href } = i18n;
   const toggleFav = useCallback(
     (id: string) => {
-      setFavs((prev) => {
-        const next = new Set(prev);
-        const on = !next.has(id);
-        if (on) next.add(id);
-        else next.delete(id);
-        toast(on ? t('Saved to your list', 'اتحفظ في قايمتك') : t('Removed from saved', 'اتشال من المحفوظات'), 'heart', on ? [href('/dashboard/saved'), t('View', 'عرض')] : undefined);
-        return next;
-      });
+      if (!user) { toast(t('Sign in as a student to save places', 'ادخل بحساب طالب عشان تحفظ الأماكن'), 'heart', [href('/signin'), t('Sign in', 'ادخل')]); return; }
+      if (user.role !== 'student') { toast(t('Saving places is for student accounts', 'الحفظ لحسابات الطلبة بس'), 'info'); return; }
+      const apiId = byId(id)?.apiId;
+      if (!apiId) return;
+      const on = !favs.has(id);
+      setFavs((prev) => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; });
+      (on ? addFavorite(apiId) : removeFavorite(apiId)).then(
+        () => toast(on ? t('Saved to your list', 'اتحفظ في قايمتك') : t('Removed from saved', 'اتشال من المحفوظات'), 'heart', on ? [href('/dashboard/saved'), t('View', 'عرض')] : undefined),
+        () => {
+          setFavs((prev) => { const next = new Set(prev); if (on) next.delete(id); else next.add(id); return next; });
+          toast(t('Could not update saved places', 'مقدرناش نحدّث المحفوظات'), 'alert');
+        },
+      );
     },
-    [toast, t, href],
+    [user, favs, toast, t, href],
   );
 
   const closeModal = useCallback(() => setModal(null), []);
@@ -130,31 +119,30 @@ export function AppProvider({ lang, children }: { lang: Lang; children: ReactNod
   }, [modal]);
 
   const value: AppState = {
-    i18n, hydrated, user, accounts, favs, requests, notifs, demoBar,
-    signIn: (u = DEMO_STUDENT) => setUser(u),
-    signOut: () => setUser(null),
-    login: (by, id, password) => {
-      const a = authenticate(by, id, password, accounts);
-      if (!a) return null;
-      const u = toSession(a);
+    i18n, hydrated, user, sessionError, retrySession: () => setSessionAttempt((n) => n + 1), favs, favsError, reloadFavs, demoBar,
+    login: async (email, password, remember = true) => {
+      const u = authApi.toSession(await authApi.login(email.trim().toLowerCase(), password, remember));
+      setUser(u); setSessionError(false);
+      return u;
+    },
+    register: async (a) => {
+      const u = authApi.toSession(await authApi.register(a));
       setUser(u);
       return u;
     },
-    register: (a) => {
-      const taken = accountExists(a.email, a.phone, accounts);
-      if (taken) return { ok: false, taken };
-      const acc: Account = { ...a, id: `u-${Date.now()}`, email: normalizeEmail(a.email), phone: normalizePhone(a.phone) };
-      setAccounts((xs) => [...xs, acc]);
-      const u = toSession(acc);
-      setUser(u);
-      return { ok: true, user: u };
+    refreshUser: async () => {
+      try { const u = authApi.toSession(await authApi.me()); setUser(u); setSessionError(false); return u; } catch (e) {
+        // Only a 401 means the session is gone; any other failure keeps the known user (Stage B G2).
+        if (e instanceof ApiError && e.status === 401) { setUser(null); return null; }
+        throw e;
+      }
+    },
+    signOut: async () => {
+      try { await authApi.logout(); } catch { /* session already gone */ }
+      setUser(null);
     },
     toggleFav,
-    addRequest: (r, n) => { setRequests((rs) => [r, ...rs]); setNotifs((ns) => [n, ...ns]); },
-    cancelRequest: (id) => setRequests((rs) => rs.filter((r) => r.id !== id)),
-    markRead: (id) => setNotifs((ns) => ns.map((n) => (n.id === id ? { ...n, unread: false } : n))),
-    markAllRead: () => setNotifs((ns) => ns.map((n) => ({ ...n, unread: false }))),
-    hideDemo: () => { setDemoBar(false); store.set('demoBar', false); },
+    hideDemo: () => { setDemoBar(false); try { localStorage.setItem('mkz_demoBar', 'false'); } catch { /* ignore */ } },
     toast,
     openModal: setModal,
     closeModal,

@@ -19,9 +19,11 @@ import type { OwnerProperty, OwnerRequest } from '@/lib/owner/types';
 import { Icon } from '@/components/Icon';
 import { useApp, useI18n } from '@/components/providers/AppProvider';
 import { useOwner } from '@/components/owner/OwnerPortal';
-import { Avatar, DemoTag, EmptyState, Field, Menu, PersonCell, Pill, StatusPill, avIndex, useFakeLoad } from '@/components/portal/ui';
+import { Avatar, EmptyState, Field, Menu, PersonCell, Pill, StatusPill, avIndex, useFakeLoad } from '@/components/portal/ui';
 import { Donut, Legend, PTYPE_ICON, PropMenuItems, onEnter } from './props/common';
-import { usePropActions } from './props/usePropActions';
+import { EDITABLE_LISTING, usePropActions } from './props/usePropActions';
+import { updateListing } from '@/lib/api/owner';
+import { ApiError } from '@/lib/api/client';
 import { RoomsTab } from './props/RoomsTab';
 import { PhotoManager } from './props/PhotoManager';
 
@@ -60,7 +62,9 @@ function Detail({ id }: { id: string }) {
       ? <button type="button" className="btn btn-primary" onClick={() => acts.action(id, 'publish')}><Icon name="eye" size="sm" />{t('Publish again', 'انشر تاني')}</button>
       : p.status === 'draft' || p.status === 'rejected'
         ? <button type="button" className="btn btn-primary" onClick={() => acts.action(id, 'submit')}><Icon name="send" size="sm" />{t('Submit for approval', 'ابعت للمراجعة')}</button>
-        : null;
+        : p.status === 'archived'
+          ? <button type="button" className="btn btn-primary" onClick={() => acts.action(id, 'restore')}><Icon name="refresh" size="sm" />{t('Restore', 'رجّع')}</button>
+          : null;
   const tabs: [Tab, string, number?][] = [
     ['overview', t('Overview', 'نظرة عامة')], ['rooms', t('Rooms & Beds', 'الأوض والسراير'), api.roomsOf(id).length], ['photos', t('Photos', 'الصور'), p.photos.length],
     ['availability', t('Availability', 'الإتاحة')], ['requests', t('Requests', 'الطلبات'), reqs.length], ['occupancy', t('Occupancy', 'الإشغال')], ['settings', t('Settings', 'الإعدادات')],
@@ -83,6 +87,12 @@ function Detail({ id }: { id: string }) {
           {p.status === 'rejected' && p.rejectionReason
             ? <div className="notice" style={{ marginTop: 14, background: 'var(--terracotta-10)', color: 'var(--rust)' }}><Icon name="alert" /><span><b>{t('Reviewer note:', 'ملاحظة المراجع:')}</b> {lt(p.rejectionReason)}</span></div>
             : <p className="st-help" style={{ marginTop: 12 }}><Icon name="info" />{lt(S.help)}</p>}
+          {p.otherUnits?.length ? (
+            <div className="notice" style={{ marginTop: 12 }}><Icon name="info" /><span>
+              {t(`This property has ${p.otherUnits.length} more unit(s) (${p.otherUnits.join(', ')}). This screen shows one unit per property; rooms, beds, prices and occupancy of the other units are not shown here.`,
+                `العقار ده فيه ${num(p.otherUnits.length)} وحدة تانية (${p.otherUnits.join('، ')}). الشاشة دي بتعرض وحدة واحدة لكل عقار؛ أوض وسراير وأسعار وإشغال الوحدات التانية مش ظاهرين هنا.`)}
+            </span></div>
+          ) : null}
           <div className="pd-kpis">
             <div className="kpi"><small>{t('Starting price', 'السعر من')}</small><b className="num">{money(api.priceFrom(p))}</b></div>
             <div className="kpi"><small>{t('Occupancy', 'الإشغال')}</small><b className="num">{fmt.pct(o.rate)}</b></div>
@@ -200,7 +210,7 @@ function OverviewTab({ p, onEdit }: { p: OwnerProperty; onEdit: () => void }) {
           </div>
         </section>
         <section className="c">
-          <div className="c-h"><h2>{t('Performance', 'الأداء')}</h2><DemoTag /></div>
+          <div className="c-h"><h2>{t('Performance', 'الأداء')}</h2></div>
           <div className="c-b"><dl className="kv">{perf.map(([k, v]) => <div key={k}><dt>{k}</dt><dd className="num">{v}</dd></div>)}</dl></div>
         </section>
       </div>
@@ -212,23 +222,39 @@ function AvailabilityTab({ p }: { p: OwnerProperty }) {
   const { t, lt } = useI18n();
   const { toast } = useApp();
   const { api, actions } = useOwner();
-  const [loading, fake] = useFakeLoad();
+  const [loading, setLoading] = useState(false);
   const perProp = p.pricing.mode === 'per_property';
+  const lst = (p.listings as { id: number; status: string; rentable: { type: string; id: number } }[] | undefined) ?? [];
+  const editable = lst.filter((l) => EDITABLE_LISTING.includes(l.status));
+  const underReview = lst.filter((l) => l.status === 'pending_review').length;
   const [f, setF] = useState({
     availableFrom: p.pricing.availableFrom, minRentalMonths: String(p.pricing.minRentalMonths), deposit: String(p.pricing.deposit),
     monthlyPrice: String(p.pricing.monthlyPrice || 0), utils: [...p.pricing.includedUtilities],
   });
   const set = (k: 'availableFrom' | 'minRentalMonths' | 'deposit' | 'monthlyPrice') => (e: React.ChangeEvent<HTMLInputElement>) => { const v = e.target.value; setF((s) => ({ ...s, [k]: v })); };
   const toggle = (u: string) => setF((s) => ({ ...s, utils: s.utils.includes(u) ? s.utils.filter((x) => x !== u) : [...s.utils, u] }));
-  const save = () => fake(() => {
-    actions.mutate((d) => {
-      const x = d.properties.find((q) => q.id === p.id); if (!x) return;
-      x.pricing.availableFrom = f.availableFrom; x.pricing.minRentalMonths = +f.minRentalMonths || 1; x.pricing.deposit = +f.deposit || 0;
-      if (perProp) x.pricing.monthlyPrice = +f.monthlyPrice || 0;
-      x.pricing.includedUtilities = Object.keys(UTILITY).filter((u) => f.utils.includes(u)); x.updatedAt = OWNER_TODAY;
-    });
-    toast(t('Availability saved', 'الإتاحة اتحفظت'));
-  });
+  // Move-in date, deposit and (whole place) price are listing fields: PATCH /landlord/listings/{id} on every editable listing.
+  // Minimum stay and included utilities have no API field, so they are shown but not saved.
+  const save = () => {
+    if (!editable.length) {
+      toast(underReview ? t('Your listings are under review and can’t be edited until the review ends', 'إعلاناتك تحت المراجعة ومينفعش تتعدل لحد ما المراجعة تخلص')
+        : t('There is no listing to update yet — set prices in “Rooms & Beds” first', 'لسه مفيش إعلان يتحدث — حدد الأسعار من «الأوض والسراير» الأول'), 'alert');
+      return;
+    }
+    const whole = editable.find((l) => l.rentable.type === 'unit');
+    if (perProp && whole && !(+f.monthlyPrice > 0)) { toast(t('Enter a monthly price above 0', 'اكتب سعر شهري أكبر من صفر'), 'alert'); return; }
+    if (f.deposit !== '' && !(+f.deposit >= 0)) { toast(t('Enter a valid deposit', 'اكتب تأمين صحيح'), 'alert'); return; }
+    setLoading(true);
+    actions.remote(Promise.all(editable.map((l) => updateListing(l.id, {
+      available_from: f.availableFrom || null, deposit_amount: f.deposit === '' ? null : String(+f.deposit),
+      ...(perProp && l === whole ? { price_amount: String(+f.monthlyPrice) } : {}),
+    })))).then(
+      () => toast(underReview
+        ? t(`Availability saved — ${underReview} listing(s) under review were not changed`, `الإتاحة اتحفظت — ${underReview} إعلان تحت المراجعة متغيرش`)
+        : t('Availability saved', 'الإتاحة اتحفظت'), underReview ? 'info' : 'check'),
+      (e: unknown) => toast(e instanceof ApiError ? e.field() ?? e.message : t('Could not save availability', 'مقدرناش نحفظ الإتاحة'), 'alert'),
+    ).finally(() => setLoading(false));
+  };
   const rooms = api.roomsOf(p.id);
   return (
     <div className="grid-2e">
@@ -237,22 +263,23 @@ function AvailabilityTab({ p }: { p: OwnerProperty }) {
         <div className="c-b">
           <form className="fg" onSubmit={(e) => { e.preventDefault(); save(); }}>
             <Field label={t('Available from', 'متاح من')} htmlFor="av-from"><input className="input" id="av-from" type="date" value={f.availableFrom} onChange={set('availableFrom')} /></Field>
-            <Field label={t('Minimum rental (months)', 'أقل مدة (شهور)')} htmlFor="av-min"><input className="input" id="av-min" type="number" min={1} max={12} value={f.minRentalMonths} onChange={set('minRentalMonths')} /></Field>
+            <Field label={t('Minimum rental (months)', 'أقل مدة (شهور)')} htmlFor="av-min" hint={t('Not stored by MAKANZA yet.', 'لسه مكانزا مش بتحفظها.')}><input className="input" id="av-min" type="number" min={1} max={12} value={f.minRentalMonths} onChange={set('minRentalMonths')} disabled /></Field>
             <Field label={t('Deposit (EGP)', 'التأمين (ج.م)')} htmlFor="av-dep"><input className="input" id="av-dep" type="number" min={0} value={f.deposit} onChange={set('deposit')} /></Field>
             {perProp
               ? <Field label={t('Monthly price (EGP)', 'السعر الشهري (ج.م)')} htmlFor="av-price"><input className="input" id="av-price" type="number" min={0} value={f.monthlyPrice} onChange={set('monthlyPrice')} /></Field>
               : <Field label={t('Pricing mode', 'طريقة التسعير')} htmlFor="av-mode" hint={t('Set prices per room/bed in “Rooms & Beds”.', 'حدد الأسعار لكل أوضة/سرير من «الأوض والسراير».')}><input className="input" id="av-mode" value={lt(PRICING_MODE[p.pricing.mode])} disabled /></Field>}
             <div className="full">
-              <span className="label">{t('Included utilities', 'الخدمات المتضمنة')}</span>
+              <span className="label">{t('Included utilities', 'الخدمات المتضمنة')}</span> <span className="hint">({t('not stored by MAKANZA yet', 'لسه مكانزا مش بتحفظها')})</span>
               <div className="row wrap" style={{ ['--gap' as string]: '8px', marginTop: 8 }}>
                 {Object.keys(UTILITY).map((u) => (
                   <label key={u} className={`chip chip-sm ${f.utils.includes(u) ? 'is-on' : ''}`}>
-                    <input type="checkbox" checked={f.utils.includes(u)} onChange={() => toggle(u)} style={{ position: 'absolute', opacity: 0, width: 1, height: 1 }} />{lt(UTILITY[u])}
+                    <input type="checkbox" checked={f.utils.includes(u)} onChange={() => toggle(u)} disabled style={{ position: 'absolute', opacity: 0, width: 1, height: 1 }} />{lt(UTILITY[u])}
                   </label>
                 ))}
               </div>
             </div>
-            <div className="full"><button type="submit" className={`btn btn-primary ${loading ? 'is-loading' : ''}`}><Icon name="save" size="sm" />{t('Save availability', 'احفظ')}</button></div>
+            {underReview > 0 && <p className="full hint"><Icon name="info" size="xs" /> {t(`${underReview} listing(s) are under review and can’t be edited until the review ends.`, `${underReview} إعلان تحت المراجعة ومينفعش يتعدل لحد ما المراجعة تخلص.`)}</p>}
+            <div className="full"><button type="submit" className={`btn btn-primary ${loading ? 'is-loading' : ''}`} disabled={loading}><Icon name="save" size="sm" />{t('Save availability', 'احفظ')}</button></div>
           </form>
         </div>
       </section>

@@ -2,6 +2,8 @@
 
 /* Property status workflow + edit / preview overlays (design p-properties.js propAction, editPropModal,
    saveProp, previewProp). Submit ≠ Approve ≠ Publish: the owner submits, MAKANZA approves, the owner publishes. */
+import { archiveProperty, listingAction, restoreProperty, resubmitProperty, updateListing, updateProperty, updateUnit } from '@/lib/api/owner';
+import { ApiError } from '@/lib/api/client';
 import { useCallback, useState, type ReactNode } from 'react';
 import { FACILITY, FURNISHING, PROPERTY_TYPE, AREA, UNIVERSITY } from '@/lib/portal/labels';
 import { OWNER_TODAY, priceUnit as priceUnitOf } from '@/lib/owner/api';
@@ -12,7 +14,9 @@ import { useApp, useI18n } from '@/components/providers/AppProvider';
 import { useOwner } from '@/components/owner/OwnerPortal';
 import { Field, Overlay, useFakeLoad } from '@/components/portal/ui';
 
-export type PropAct = 'unpublish' | 'publish' | 'submit' | 'archive' | 'delete';
+export type PropAct = 'unpublish' | 'publish' | 'submit' | 'archive' | 'delete' | 'restore';
+/** Listing statuses the API lets the owner edit (`pending_review` and `archived` are refused with 422). */
+export const EDITABLE_LISTING = ['draft', 'rejected', 'published', 'paused'];
 export interface PropActions { action: (id: string, v: PropAct) => void; edit: (id: string) => void; preview: (id: string) => void; modal: ReactNode }
 
 export function usePropActions(): PropActions {
@@ -26,20 +30,28 @@ export function usePropActions(): PropActions {
   const action = (id: string, v: PropAct) => {
     const p = api.prop(id);
     if (!p) return;
-    const run = (fn: (x: OwnerProperty, c: Parameters<Parameters<typeof actions.mutate>[0]>[1]) => void, msg: string) => {
+    const run = (fn: (x: OwnerProperty, c: Parameters<Parameters<typeof actions.mutate>[0]>[1]) => void, msg: string, call?: () => Promise<unknown>) => {
       actions.mutate((d, c) => { const x = d.properties.find((q) => q.id === id); if (!x) return; fn(x, c); x.updatedAt = OWNER_TODAY; });
       closeOverlay();
-      toast(msg);
+      if (!call) { toast(msg); return; }
+      actions.remote(call()).then(() => toast(msg), (e) => toast(e instanceof ApiError ? e.field() ?? e.message : t('Could not update the property', 'مقدرناش نحدّث العقار'), 'alert'));
     };
+    const pid = Number(id);
+    const lst = (p.listings as { id: number; status: string }[] | undefined) ?? [];
+    const each = (from: string[], act: 'submit' | 'pause' | 'resume') => () => Promise.all(lst.filter((l) => from.includes(l.status)).map((l) => listingAction(l.id, act)));
     if (v === 'unpublish') confirm({
       title: t('Unpublish this property?', 'توقف نشر العقار؟'),
       body: t('Students won’t see it anymore. It stays approved, so you can publish it again anytime.', 'الطلبة مش هيشوفوه. هيفضل متقبل وتقدر تنشره تاني في أي وقت.'),
       label: t('Unpublish', 'إيقاف النشر'),
-      onOk: () => run((x) => { x.status = 'unpublished'; }, t('Property unpublished', 'العقار اتوقف نشره')),
+      onOk: () => run((x) => { x.status = 'unpublished'; }, t('Property unpublished', 'العقار اتوقف نشره'), each(['published'], 'pause')),
     });
-    if (v === 'publish') run((x) => { x.status = 'published'; x.publishedAt = OWNER_TODAY; }, t('Property is visible to students again', 'العقار ظاهر للطلبة تاني'));
+    if (v === 'publish') run((x) => { x.status = 'published'; x.publishedAt = OWNER_TODAY; }, t('Property is visible to students again', 'العقار ظاهر للطلبة تاني'), each(['paused'], 'resume'));
     if (v === 'submit') {
-      if (!p.photos.length || !api.roomsOf(id).length) { toast(t('Add at least one photo and one room before submitting', 'ضيف صورة وأوضة على الأقل قبل الإرسال'), 'alert'); return; }
+      if (!p.photos.length || (!api.roomsOf(id).length && p.pricing.mode !== 'per_property')) { toast(t('Add at least one photo and one room before submitting', 'ضيف صورة وأوضة على الأقل قبل الإرسال'), 'alert'); return; }
+      // An approved property is not reviewed again: only its draft/rejected listings are submitted.
+      if (p.approvalStatus === 'approved' && !lst.some((l) => l.status === 'draft' || l.status === 'rejected')) {
+        toast(t('There is no listing to submit — set a price for a room, bed or the whole place first', 'مفيش إعلان يتبعت — حدد سعر لأوضة أو سرير أو للمكان كله الأول'), 'alert'); return;
+      }
       confirm({
         title: t('Submit for approval?', 'تبعته للمراجعة؟'),
         body: t('The MAKANZA team will review your listing (usually within 1–2 working days). It will not be visible to students until it’s approved.', 'فريق مكانزا هيراجع الإعلان (عادةً خلال ١–٢ يوم عمل). مش هيظهر للطلبة غير بعد الموافقة.'),
@@ -48,7 +60,12 @@ export function usePropActions(): PropActions {
           x.status = 'pending_approval'; x.submittedAt = OWNER_TODAY; x.rejectionReason = undefined;
           logAct('approval', `“${x.name.en}” submitted for approval`, `«${x.name.ar}» اتبعت للمراجعة`);
           notify('approval', { en: 'Property submitted for approval', ar: 'العقار اتبعت للمراجعة' }, { en: `“${x.name.en}” is pending review.`, ar: `«${x.name.ar}» مستني المراجعة.` }, `/owner/properties/${x.id}`);
-        }, t('Submitted — pending approval', 'اتبعت — مستني الموافقة')),
+        }, t('Submitted — pending approval', 'اتبعت — مستني الموافقة'), async () => {
+          // Rejected property → resubmit it for review. Its listings can be submitted only once it is approved,
+          // so `property_not_approved` is expected then; any other refusal is shown.
+          if (p.approvalStatus === 'rejected') await resubmitProperty(pid);
+          await each(['draft', 'rejected'], 'submit')().catch((e) => { if (!(e instanceof ApiError && e.code === 'property_not_approved')) throw e; });
+        }),
       });
     }
     if (v === 'archive') {
@@ -59,14 +76,21 @@ export function usePropActions(): PropActions {
           ? t('This property has active or upcoming rentals. Archiving hides the listing but keeps all rental and payment records.', 'العقار ده عليه إيجارات حالية أو قادمة. الأرشفة بتخفي الإعلان بس بتحتفظ بكل السجلات.')
           : t('It will be hidden from students and moved to Archived. Records are kept.', 'هيختفي من الطلبة ويتنقل للأرشيف. السجلات محفوظة.'),
         label: t('Archive', 'أرشفة'),
-        onOk: () => run((x) => { x.status = 'archived'; }, t('Property archived', 'العقار اتأرشف')),
+        onOk: () => run((x) => { x.status = 'archived'; }, t('Property archived', 'العقار اتأرشف'), () => archiveProperty(pid)),
       });
     }
+    if (v === 'restore') confirm({
+      title: t('Restore this property?', 'ترجّع العقار؟'),
+      body: t('It moves back to your active properties. Listings paused when it was archived stay paused until you publish them again.', 'هيرجع لعقاراتك النشطة. الإعلانات اللي اتوقفت مع الأرشفة هتفضل متوقفة لحد ما تنشرها تاني.'),
+      label: t('Restore', 'رجّع'),
+      onOk: () => run(() => undefined, t('Property restored', 'العقار رجع'), () => restoreProperty(pid)),
+    });
     if (v === 'delete') confirm({
       title: t('Request deletion?', 'طلب حذف العقار؟'),
       body: t('Deletion is reviewed by the MAKANZA team to protect rental and payment history. You’ll be notified when it’s processed.', 'الحذف بيتراجع من فريق مكانزا عشان نحافظ على سجل الإيجارات والمدفوعات. هيوصلك إشعار لما يتنفذ.'),
       label: t('Request deletion', 'اطلب الحذف'), danger: true,
-      onOk: () => run((x) => { x.deletionRequested = true; }, t('Deletion request sent to MAKANZA (demo)', 'طلب الحذف اتبعت لمكانزا (تجريبي)')),
+      // There is no deletion-request endpoint: properties are archived, never deleted (API spec §5.1).
+      onOk: () => run((x) => { x.status = 'archived'; }, t('Property archived — permanent deletion is handled by the MAKANZA team', 'العقار اتأرشف — الحذف النهائي بيعمله فريق مكانزا'), () => archiveProperty(pid)),
     });
   };
 
@@ -144,14 +168,23 @@ function EditPropModal({ p, onClose }: { p: OwnerProperty; onClose: () => void }
         x.pricing.availableFrom = f.availableFrom;
       });
       onClose();
-      toast(t('Property updated', 'البيانات اتحفظت'));
+      // Title, description and address → PATCH /landlord/properties/{id}; furnishing → the unit; move-in date → the listings.
+      const FURN_API: Record<string, string> = { furnished: 'furnished', semi_furnished: 'partially_furnished', unfurnished: 'unfurnished' };
+      const unitId = p.unitId as number | undefined;
+      const lst = (p.listings as { id: number; status: string }[] | undefined) ?? [];
+      actions.remote(Promise.all([
+        updateProperty(Number(p.id), { title: f.nameEn.trim(), description: f.desc.trim() || null, address_line: f.address.trim() }),
+        unitId && FURN_API[f.furnishing] ? updateUnit(unitId, { furnishing: FURN_API[f.furnishing] }) : null,
+        // Listings under review (or archived) cannot be edited; they keep their date.
+        ...(f.availableFrom !== p.pricing.availableFrom ? lst.filter((l) => EDITABLE_LISTING.includes(l.status)).map((l) => updateListing(l.id, { available_from: f.availableFrom || null })) : []),
+      ])).then(() => toast(t('Property updated', 'البيانات اتحفظت')), (e) => toast(e instanceof ApiError ? e.field() ?? e.message : t('Could not save', 'مقدرناش نحفظ'), 'alert'));
     });
   };
 
   return (
     <Overlay
       title={t('Edit property information', 'تعديل بيانات العقار')} size="lg" onClose={onClose}
-      sub={p.status === 'published' ? t('Changes to a published listing are visible immediately (demo).', 'التعديلات على إعلان منشور بتظهر على طول (تجريبي).') : ''}
+      sub={p.status === 'published' ? t('Changes to a published listing are visible immediately.', 'التعديلات على إعلان منشور بتظهر على طول.') : ''}
       body={
         <form className="fg" noValidate onSubmit={(e) => { e.preventDefault(); save(); }}>
           <Field label={t('Property name (English)', 'اسم العقار (إنجليزي)')} htmlFor="ep-nameEn" req error={err.nameEn}>

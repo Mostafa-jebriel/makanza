@@ -4,6 +4,8 @@
    Settings (design B2 p-account.js + main.js setLang/prefs/changePw/logout):
    language, notification/privacy preferences, password-change UI (demo — nothing stored), account.
    ========================================================== */
+import { updatePassword } from '@/lib/api/auth';
+import { ApiError } from '@/lib/api/client';
 import Link from 'next/link';
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from '@/components/Icon';
@@ -85,8 +87,8 @@ export function Settings() {
             </div>
             {sw('twofa', t('Two-step verification', 'التحقق بخطوتين'), t('SMS code on new devices', 'كود SMS على الأجهزة الجديدة'))}
             <div className="set-row">
-              <span><b style={{ fontWeight: 600 }}>{t('Download my data', 'تنزيل بياناتي')}</b><br /><small className="muted-s">{t('Profile, rentals, payments and requests', 'الملف والإيجارات والمدفوعات والطلبات')}</small></span>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => toast(t('Data export will be available with the backend', 'تنزيل البيانات هيبقى متاح مع السيرفر'), 'info')}><Icon name="upload" size="sm" />{t('Request', 'اطلب')}</button>
+              <span><b style={{ fontWeight: 600 }}>{t('Download my data', 'تنزيل بياناتي')}</b><br /><small className="muted-s">{t('Profile, rentals, payments and requests', 'الملف والإيجارات والمدفوعات والطلبات')} · {t('Not available yet', 'مش متاح لسه')}</small></span>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => toast(t('Data export is not available yet', 'تنزيل البيانات مش متاح لسه'), 'info')}><Icon name="upload" size="sm" />{t('Request', 'اطلب')}</button>
             </div>
             <div className="set-row">
               <span><b style={{ fontWeight: 600 }}>{t('Log out', 'تسجيل الخروج')}</b><br /><small className="muted-s">{t('Sign out of this device', 'اخرج من الجهاز ده')}</small></span>
@@ -124,8 +126,14 @@ function PasswordForm() {
     setEr(e);
     if (Object.keys(e).length) { focusFirstError(form.current); return; }
     run(() => {
-      setD({ cur: '', nw: '', cf: '' });
-      toast(t('Password change sent to the sign-in service (demo — nothing stored)', 'تغيير الباسورد اتبعت لنظام الدخول (تجريبي — مفيش حاجة اتخزنت)'), 'lock');
+      updatePassword(d.cur, d.nw).then(
+        () => { setD({ cur: '', nw: '', cf: '' }); toast(t('Password updated', 'الباسورد اتغير'), 'lock'); },
+        (e2: unknown) => {
+          const ae = e2 instanceof ApiError ? e2 : null;
+          if (ae?.errors.current_password) setEr({ cur: ae.field('current_password') ?? '' });
+          else toast(ae?.field() ?? t('Could not update the password', 'مقدرناش نغير الباسورد'), 'alert');
+        },
+      );
     });
   };
   return (

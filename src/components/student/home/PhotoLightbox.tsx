@@ -4,12 +4,11 @@
    Arrow keys follow reading direction (mirrored in RTL), Escape or a backdrop click closes,
    focus goes to the close button and returns to the opener afterwards. */
 import { useEffect, useRef } from 'react';
-import type { ImgName } from '@/lib/data';
 import { imgSrc } from '@/lib/listing';
 import { Icon } from '@/components/Icon';
 import { useI18n } from '@/components/providers/AppProvider';
 
-export function PhotoLightbox({ photos, index, onIndex, onClose }: { photos: ImgName[]; index: number | null; onIndex: (i: number) => void; onClose: () => void }) {
+export function PhotoLightbox({ photos, index, onIndex, onClose }: { photos: string[]; index: number | null; onIndex: (i: number) => void; onClose: () => void }) {
   const { t, num, isAr } = useI18n();
   const open = index !== null && photos.length > 0;
   const n = photos.length;

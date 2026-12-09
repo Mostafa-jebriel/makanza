@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { AREAS, LISTINGS, TYPES, byId, type TypeId } from '@/lib/data';
-import { filtersToQuery, type Filters } from '@/lib/filters';
+import { TYPES, type ImgName, type Listing, type TypeId } from '@/lib/data';
+import { fetchListings, fetchUniversities, type UniversityRef } from '@/lib/api/listings';
+import { RTYPE_OF, filtersToQuery, type Filters } from '@/lib/filters';
 import { isLang, makeI18n } from '@/lib/i18n';
 import { imgSrc } from '@/lib/listing';
 import { Icon, type IconName } from '@/components/Icon';
@@ -18,16 +19,22 @@ export default async function HomePage({ params }: { params: Promise<{ lang: str
   const { t, lt, money, num, href, isAr } = makeI18n(lang);
   const search = (f: Partial<Filters>) => href('/search' + filtersToQuery(f));
 
-  const featured = ['p1', 'p2', 'p5', 'p4'].map((id) => byId(id)!);
-  const popular: { f: Partial<Filters>; img: Parameters<typeof imgSrc>[0]; t: string; s: string }[] = [
-    { f: { uni: 'bsu' }, img: 'campus', t: t('Rooms near Beni Suef University', 'أوض جنب جامعة بني سويف'), s: t('Walk to lectures', 'روح المحاضرات مشي') },
-    { f: { uni: 'nahda' }, img: 'newcity', t: t('Accommodation near Nahda University', 'سكن جنب جامعة النهضة'), s: t('New Beni Suef', 'بني سويف الجديدة') },
-    { f: { types: ['private'] }, img: 'hero', t: t('Private rooms', 'أوض فردي'), s: t('Your own space', 'مساحتك الخاصة') },
-    { f: { types: ['shared', 'apartment'] }, img: 'living', t: t('Shared apartments', 'شقق مشتركة'), s: t('Live with friends', 'اسكن مع صحابك') },
-    { f: { max: 2500 }, img: 'bunk', t: t('Budget-friendly rooms', 'أوض على قد الميزانية'), s: t(`Under ${money(2500)}`, `أقل من ${money(2500)}`) },
-    { f: { furnished: ['full'] }, img: 'studio', t: t('Furnished student accommodation', 'سكن طلبة مفروش'), s: t('Move in with a suitcase', 'ادخل بشنطتك بس') },
+  // Published listings from the API (server-side, revalidated every minute). Empty when the API is unreachable.
+  let LISTINGS: Listing[] = [];
+  try { LISTINGS = await fetchListings(lang); } catch { /* render the page without listings */ }
+  // Universities from the API; only those with coordinates can be searched by distance (INT-07).
+  let UNIS: UniversityRef[] = [];
+  try { UNIS = (await fetchUniversities({ lang })).filter((u) => u.latitude != null && u.longitude != null); } catch { /* no university shortcuts */ }
+  const featured = LISTINGS.slice().sort((a, b) => +!!b.featured - +!!a.featured || +b.verified - +a.verified).slice(0, 4);
+  const popular: { f: Partial<Filters>; img: ImgName; t: string; s: string }[] = [
+    ...UNIS.slice(0, 2).map((u, k) => ({ f: { uni: u.id }, img: (k ? 'newcity' : 'campus') as ImgName, t: t(`Accommodation near ${u.name}`, `سكن جنب ${u.name}`), s: t('Pick a distance and search', 'اختار المسافة ودوّر') })),
+    { f: { rtype: 'room' }, img: 'hero', t: t('Rooms', 'أوض'), s: t('Private and shared', 'فردي ومشترك') },
+    { f: { rtype: 'unit' }, img: 'living', t: t('Whole apartments', 'شقق كاملة'), s: t('Live with friends', 'اسكن مع صحابك') },
+    { f: { max: 2500 }, img: 'bunk', t: t('Budget-friendly places', 'أماكن على قد الميزانية'), s: t(`Under ${money(2500)}`, `أقل من ${money(2500)}`) },
+    { f: { rtype: 'bed' }, img: 'studio', t: t('Beds in shared rooms', 'سراير في أوض مشتركة'), s: t('Pay for your bed only', 'ادفع تمن سريرك بس') },
   ];
-  const catFrom = (k: TypeId) => Math.min(...LISTINGS.filter((p) => p.type === k).map((p) => p.price));
+
+  const catFrom = (k: TypeId) => { const xs = LISTINGS.filter((p) => p.type === k).map((p) => p.price); return xs.length ? Math.min(...xs) : 0; };
   const catCount = (k: TypeId) => LISTINGS.filter((p) => p.type === k).length;
   const faqs: [string, string][] = [
     [t('How can I find student accommodation?', 'إزاي ألاقي سكن طلبة؟'), t('Use the search at the top: choose your university or area, type, budget and move-in date. Then filter, compare and save the places you like.', 'استخدم البحث اللي فوق: اختار جامعتك أو المنطقة، والنوع، والميزانية، وتاريخ السكن. وبعدين فلتر وقارن واحفظ اللي عجبك.')],
@@ -48,12 +55,13 @@ export default async function HomePage({ params }: { params: Promise<{ lang: str
     ['eye', t('Explore', 'قارن'), t('Compare properties, photos, prices and details.', 'قارن العقارات والصور والأسعار والتفاصيل.')],
     ['key', t('Connect & Book', 'تواصل واحجز'), t('Contact the owner and arrange your viewing or rental.', 'كلم المالك ورتّب المعاينة أو الإيجار.')],
   ];
-  const locations = [
-    { k: 'bsu' as const, img: 'campus' as const, f: { uni: 'bsu' as const }, icon: 'cap' as IconName, kind: t('University area', 'منطقة جامعة') },
-    { k: 'nahda' as const, img: 'newcity' as const, f: { uni: 'nahda' as const }, icon: 'cap' as IconName, kind: t('University area', 'منطقة جامعة') },
-    { k: 'downtown' as const, img: 'downtown' as const, f: { areas: ['downtown' as const] }, icon: 'pin' as IconName, kind: t('City centre', 'وسط المدينة') },
-    { k: 'corniche' as const, img: 'nile' as const, f: { areas: ['corniche' as const] }, icon: 'pin' as IconName, kind: t('By the Nile', 'على النيل') },
-  ];
+  // Locations that have published listings now (from the API listing data), most listings first.
+  const locImgs: ImgName[] = ['campus', 'newcity', 'downtown', 'nile'];
+  const locCounts = new Map<number, { name: string; n: number }>();
+  LISTINGS.forEach((p) => { if (p.locationId) { const c = locCounts.get(p.locationId); locCounts.set(p.locationId, { name: c?.name ?? lt(p.areaLabel), n: (c?.n ?? 0) + 1 }); } });
+  const locations = [...locCounts.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 4)
+    .map(([id, c], k) => ({ k: id, name: c.name, n: c.n, img: locImgs[k], f: { loc: id } as Partial<Filters>, icon: 'pin' as IconName, kind: t('Area', 'منطقة') }));
+
 
   return (
     <>
@@ -111,13 +119,13 @@ export default async function HomePage({ params }: { params: Promise<{ lang: str
           <SecHead eyebrow={t('Find your fit', 'اختار اللي يناسبك')} title={t('Explore by Accommodation Type', 'اكتشف حسب نوع السكن')} sub={t('From a single bed to a whole flat — tap a category to see the places.', 'من سرير واحد لشقة كاملة — دوس على النوع وشوف الأماكن.')} n="02" />
           <div className="cat-grid">
             {([['private', 'hero'], ['shared', 'twin'], ['bed', 'bunk'], ['apartment', 'living']] as const).map(([k, im], i) => (
-              <Link key={k} href={search({ types: [k] })} className="cat reveal" style={{ transitionDelay: `${i * 70}ms` }}>
+              <Link key={k} href={search({ rtype: RTYPE_OF[k] })} className="cat reveal" style={{ transitionDelay: `${i * 70}ms` }}>
                 <img src={imgSrc(im)} alt="" loading="lazy" />
                 <span className="cat-ic"><Icon name={TYPES[k].icon} /></span>
                 <span className="cat-count num">{t(`${catCount(k)} places`, `${num(catCount(k))} أماكن`)}</span>
                 <div className="cat-in">
                   <h3 className="h4">{lt(TYPES[k].plural)}</h3><p>{lt(TYPES[k].desc)}</p>
-                  <div className="cat-go"><span>{t('From', 'من')} {money(catFrom(k))}</span><span className="circle"><Icon name="arrowR" size="sm" /></span></div>
+                  <div className="cat-go"><span>{catFrom(k) ? `${t('From', 'من')} ${money(catFrom(k))}` : t('Coming soon', 'قريباً')}</span><span className="circle"><Icon name="arrowR" size="sm" /></span></div>
                 </div>
               </Link>
             ))}
@@ -179,19 +187,19 @@ export default async function HomePage({ params }: { params: Promise<{ lang: str
         </div>
       </section>
 
+      {locations.length > 0 && (
       <section className="section bg-sand50">
         <div className="container">
           <SecHead eyebrow={t('Neighbourhoods', 'المناطق')} title={t('Popular Locations', 'أماكن مطلوبة')} n="07"
-            sub={t('Areas with current sample listings. Travel times are approximate.', 'مناطق فيها إعلانات تجريبية. أوقات المشوار تقريبية.')} />
+            sub={t('Areas with current listings.', 'مناطق فيها إعلانات حالية.')} />
           <div className="bloc">
-            {locations.map(({ k, img, f, icon, kind }, i) => {
-              const n = LISTINGS.filter((p) => ('uni' in f ? p.uni === f.uni : p.area === k)).length;
+            {locations.map(({ k, name, n, img, f, icon, kind }, i) => {
               return (
                 <Link key={k} href={search(f)} className="bloc-row reveal">
                   <span className="num bloc-n">0{i + 1}</span>
                   <span className="bloc-img"><img src={imgSrc(img)} alt="" loading="lazy" /></span>
-                  <span className="bloc-name"><b>{lt(AREAS[k].name)}</b><small><Icon name={icon} size="xs" />{kind}</small></span>
-                  <span className="bloc-count">{t(`${n} sample listing${n > 1 ? 's' : ''}`, `${num(n)} إعلان تجريبي`)}</span>
+                  <span className="bloc-name"><b>{name}</b><small><Icon name={icon} size="xs" />{kind}</small></span>
+                  <span className="bloc-count">{t(`${n} listing${n === 1 ? '' : 's'}`, `${num(n)} إعلان`)}</span>
                   <span className="bloc-go"><Icon name="arrowR" size="sm" /></span>
                 </Link>
               );
@@ -199,6 +207,7 @@ export default async function HomePage({ params }: { params: Promise<{ lang: str
           </div>
         </div>
       </section>
+      )}
 
       <section className="section bg-cedar bquote-sec">
         <div className="container">

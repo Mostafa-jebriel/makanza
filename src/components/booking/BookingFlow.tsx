@@ -3,28 +3,48 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
-import { AREAS, OWNERS, TYPES, byId, type Listing, type Unit } from '@/lib/data';
-import { L } from '@/lib/i18n';
-import { DEMO_TODAY, PHONE_RE, imgSrc, kindLabel, unitTypeLabel } from '@/lib/listing';
+import { OWNERS, TYPES, type Listing, type Unit } from '@/lib/data';
+import { DEMO_TODAY, PHONE_RE, areaShort, imgSrc, kindLabel, unitTypeLabel } from '@/lib/listing';
 import { Icon, type IconName } from '@/components/Icon';
 import { BadgeVerified } from '@/components/ui';
-import { useStudentPortal } from '@/lib/student/store';
 import { useApp } from '@/components/providers/AppProvider';
+import { useListing } from '@/lib/api/useListings';
+import { createAppointment, createBooking } from '@/lib/api/bookings';
+import { ApiError } from '@/lib/api/client';
+import { refreshStudentPortal } from '@/lib/student/store';
 
 type Kind = 'viewing' | 'booking';
-type Form = { name: string; phone: string; date: string; people: number; msg: string };
+type Form = { name: string; phone: string; date: string; time: string; people: number; msg: string };
 type FieldKey = 'name' | 'phone' | 'date';
 
 const GAP = (g: string) => ({ '--gap': g }) as React.CSSProperties;
 const unitIcon = (u: Unit): IconName => (u.kind === 'apartment' ? 'building' : u.type === 'private' ? 'bed' : 'bunk');
 const clampPeople = (n: number) => Math.max(1, Math.min(4, Math.round(n) || 1));
 
-/** Viewing / booking request flow: /booking?pid=p1&unit=A&kind=viewing&date=…&people=… */
+/** Viewing / booking request flow: /booking?pid=<listing slug>&unit=…&kind=viewing&date=…&people=…
+ *  Booking → `POST /tenant/bookings`; viewing → `POST /tenant/appointments` (students only). */
 export function BookingFlow() {
   const sp = useSearchParams();
-  const p = byId(sp.get('pid') ?? '');
+  const { i18n } = useApp();
+  const { listing: p, loading, error, retry } = useListing(sp.get('pid'), i18n.lang);
+  if (loading) return <div className="container flow" style={{ minHeight: '60vh' }} aria-busy="true" />;
+  if (error) return <BookingLoadError onRetry={retry} />;
   if (!p) return <BookingEmpty />;
   return <Flow key={p.id} p={p} sp={sp} />;
+}
+
+/** The listing could not be loaded (not a 404): say so instead of "choose a place first". */
+function BookingLoadError({ onRetry }: { onRetry: () => void }) {
+  const { t } = useApp().i18n;
+  return (
+    <div className="container flow">
+      <div className="empty" role="alert">
+        <h1 className="h3">{t('We couldn’t load this place', 'معرفناش نحمّل المكان ده')}</h1>
+        <p className="muted" style={{ maxWidth: 440, margin: '0 auto 20px' }}>{t('Check your connection and try again.', 'اتأكد من الاتصال وحاول تاني.')}</p>
+        <button type="button" className="btn btn-primary" onClick={onRetry}>{t('Try again', 'حاول تاني')}</button>
+      </div>
+    </div>
+  );
 }
 
 function BookingEmpty() {
@@ -42,9 +62,7 @@ function BookingEmpty() {
 }
 
 function Flow({ p, sp }: { p: Listing; sp: URLSearchParams | ReturnType<typeof useSearchParams> }) {
-  const { i18n, user, hydrated, requests, addRequest } = useApp();
-  // Signed-in students: the request goes to their student portal (My Requests).
-  const portal = useStudentPortal(hydrated && user?.role === 'student' ? user : null);
+  const { i18n, user, hydrated, toast } = useApp();
   const i = i18n;
   const { t, lt, money, num, fdate, href } = i;
 
@@ -57,7 +75,7 @@ function Flow({ p, sp }: { p: Listing; sp: URLSearchParams | ReturnType<typeof u
   const [kind, setKind] = useState<Kind>(sp.get('kind') === 'booking' ? 'booking' : 'viewing');
   const [unitId, setUnitId] = useState(initUnit);
   const [form, setForm] = useState<Form>({
-    name: '', phone: '',
+    name: '', phone: '', time: '16:00',
     date: /^\d{4}-\d{2}-\d{2}$/.test(qDate) && qDate >= DEMO_TODAY ? qDate : '',
     people: clampPeople(Number(sp.get('people') ?? 1)), msg: '',
   });
@@ -102,30 +120,42 @@ function Flow({ p, sp }: { p: Listing; sp: URLSearchParams | ReturnType<typeof u
     goStep(3);
   };
 
-  const send = () => {
+  const send = async () => {
     if (!agree || busy) return;
+    if (!user) { toast(t('Sign in as a student to send requests', 'ادخل بحساب طالب عشان تبعت طلبات'), 'user', [href('/signin'), t('Sign in', 'ادخل')]); return; }
+    if (user.role !== 'student' || !p.apiId) { toast(t('Requests can be sent from student accounts only', 'الطلبات بتتبعت من حسابات الطلبة بس'), 'info'); return; }
     setBusy(true);
-    timer.current = setTimeout(() => {
-      if (portal) {
-        const rid = portal.actions.addRequest({
-          kind, propertyId: p.id, unit: u.id, preferredDate: form.date, occupants: form.people, message: L(form.msg, form.msg),
-          ...(kind === 'booking' ? { durationMonths: 9 } : {}),
+    try {
+      if (kind === 'booking') {
+        const b = await createBooking({ listing_id: p.apiId, message: form.msg.trim() || undefined, desired_move_in: form.date, occupants: form.people });
+        setRef(`B-${b.id}`);
+        setRequestId(`b-${b.id}`);
+      } else {
+        const start = new Date(`${form.date}T${form.time || '16:00'}:00`);
+        const end = new Date(+start + 60 * 60 * 1000);
+        const a = await createAppointment({
+          listing_id: p.apiId, starts_at: start.toISOString(), ends_at: end.toISOString(),
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, note: form.msg.trim() || undefined,
         });
-        setRef(rid.toUpperCase());
-        setRequestId(rid);
-        setBusy(false);
-        goStep(4);
-        return;
+        setRef(`V-${a.id}`);
+        setRequestId(`v-${a.id}`);
       }
-      const id = 'MKZ-' + (24120 + requests.length);
-      addRequest(
-        { id, pid: p.id, unit: u.id, kind, status: 'pending', created: DEMO_TODAY, date: form.date, people: form.people, msg: L(form.msg, form.msg) },
-        { id: Date.now(), kind: 'tip', unread: true, when: L('Just now', 'دلوقتي'), title: L('Request sent', 'الطلب اتبعت'), body: L(`Your ${kind} request ${id} was sent to the owner.`, `طلبك ${id} اتبعت للمالك.`), pid: p.id },
-      );
-      setRef(id);
-      setBusy(false);
+      void refreshStudentPortal(user);
       goStep(4);
-    }, 1100);
+    } catch (e) {
+      const err = e instanceof ApiError ? e : null;
+      const msg = err?.code === 'duplicate_active_booking' ? t('You already have an active request for this place.', 'عندك طلب نشط للمكان ده بالفعل.')
+        : err?.code === 'student_profile_required' ? t('Complete your student profile first.', 'كمّل ملفك كطالب الأول.')
+          : err?.code === 'student_not_verified' ? t('Your student profile must be verified before you can book.', 'لازم ملفك كطالب يتوثق قبل ما تحجز.')
+          : err?.code === 'too_many_active_bookings' ? t('You have reached the maximum number of active booking requests. Cancel one to send a new request.', 'وصلت لأقصى عدد طلبات حجز نشطة. الغي طلب عشان تبعت طلب جديد.')
+          : err?.code === 'listing_unavailable' ? t('This place is no longer available.', 'المكان ده مبقاش متاح.')
+            : err?.code === 'appointment_conflict' ? t('That time is already taken — choose another time.', 'المعاد ده محجوز — اختار معاد تاني.')
+              : err?.field() ?? err?.message ?? t('Could not send the request', 'مقدرناش نبعت الطلب');
+      // An incomplete profile can be fixed on the profile page.
+      toast(msg, 'alert', err?.code === 'student_profile_required' ? [href('/dashboard/profile'), t('Open profile', 'افتح الملف')] : undefined);
+    } finally {
+      setBusy(false);
+    }
   };
 
   if (step === 4) return <Success p={p} u={u} kind={kind} refId={ref} requestId={requestId} />;
@@ -213,6 +243,12 @@ function Flow({ p, sp }: { p: Listing; sp: URLSearchParams | ReturnType<typeof u
                     onChange={(e) => setField('date', e.target.value)} onBlur={() => blur('date')} />
                   <span className="err" id="fDate-err"><Icon name="alert" size="xs" />{t('Choose a date.', 'اختار تاريخ.')}</span>
                 </div>
+                {kind === 'viewing' && (
+                  <div className="field">
+                    <label className="label" htmlFor="fTime">{t('Preferred viewing time', 'معاد المعاينة المفضل')}</label>
+                    <input className="input" id="fTime" name="time" type="time" value={form.time} onChange={(e) => setField('time', e.target.value)} />
+                  </div>
+                )}
                 <div className="field">
                   <span className="label" id="fPeopleL">{t('Number of occupants', 'عدد الأفراد')}</span>
                   <div className="stepper" role="group" aria-labelledby="fPeopleL" style={{ width: 160, justifyContent: 'space-between' }}>
@@ -273,7 +309,7 @@ function Flow({ p, sp }: { p: Listing; sp: URLSearchParams | ReturnType<typeof u
           <div className="card-pad">
             <div className="row wrap" style={{ ...GAP('6px'), marginBottom: 10 }}>{p.verified && <BadgeVerified />}<span className="badge badge-soft">{lt(TYPES[p.type].name)}</span></div>
             <b className="pcard-title" style={{ fontSize: 17, display: 'block' }}>{lt(p.title)}</b>
-            <p className="pcard-loc" style={{ margin: '6px 0 14px' }}><Icon name="pin" />{lt(AREAS[p.area].short)}</p>
+            <p className="pcard-loc" style={{ margin: '6px 0 14px' }}><Icon name="pin" />{areaShort(i, p)}</p>
             <div className="sum-row"><span>{t('Space', 'المكان')}</span><span>{lt(u.name)}</span></div>
             <div className="sum-row"><span>{t('Request', 'الطلب')}</span><span>{kindLabel(i, kind)}</span></div>
             <div className="sum-row" style={{ border: 0 }}><span>{t('Monthly rent', 'الإيجار الشهري')}</span><span className="price" style={{ fontSize: 18 }}>{money(u.price)}</span></div>
@@ -305,7 +341,7 @@ function Success({ p, u, kind, refId, requestId }: { p: Listing; u: Unit; kind: 
         </div>
         <div className="timeline">
           <div className="tl done"><span className="dot"><Icon name="check" size="sm" /></span><div><b>{t('Request sent', 'الطلب اتبعت')}</b><small>{t('Just now', 'دلوقتي')}</small></div></div>
-          <div className="tl cur"><span className="dot"><Icon name="clock" size="sm" /></span><div><b>{t('Owner reviews your request', 'المالك بيراجع طلبك')}</b><small>{lt(OWNERS[p.owner].reply)}</small></div></div>
+          <div className="tl cur"><span className="dot"><Icon name="clock" size="sm" /></span><div><b>{t('Owner reviews your request', 'المالك بيراجع طلبك')}</b><small>{lt((p.ownerData ?? OWNERS[p.owner])?.reply) || t('You will be notified when the owner replies', 'هيوصلك إشعار لما المالك يرد')}</small></div></div>
           <div className="tl"><span className="dot"><Icon name={kind === 'viewing' ? 'eye' : 'chat'} size="sm" /></span><div><b>{kind === 'viewing' ? t('Viewing confirmed', 'المعاينة تتأكد') : t('Owner accepts your dates', 'المالك يقبل المواعيد')}</b><small>{t('You’ll get a notification and SMS', 'هيوصلك إشعار ورسالة')}</small></div></div>
           <div className="tl"><span className="dot"><Icon name="doc" size="sm" /></span><div><b>{t('Confirmed rental', 'إيجار مؤكد')}</b><small>{t('Only after signing the rental agreement', 'بس بعد إمضاء عقد الإيجار')}</small></div></div>
         </div>

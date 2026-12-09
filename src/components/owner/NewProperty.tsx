@@ -5,6 +5,8 @@
    basic info → details → rooms & beds → pricing → photos → review, with save-as-draft
    (status 'draft') and submit for approval (status 'pending_approval' — not published).
    ========================================================== */
+import { createPropertyFromWizard } from '@/lib/owner/create';
+import { ApiError } from '@/lib/api/client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -93,43 +95,33 @@ export function NewProperty() {
       showErrs(0, { name: t('A draft needs at least a property name.', 'المسودة محتاجة اسم العقار على الأقل.') });
       return;
     }
+    if (!submit && !/^\d+$/.test(d.area)) {
+      showErrs(0, { area: t('A draft needs the area too — the API stores every property in a location.', 'المسودة محتاجة المنطقة كمان — كل عقار لازم يتسجل في منطقة.') });
+      return;
+    }
     setBusy(key);
-    timers.current.push(setTimeout(() => {
-      const id = actions.mutate((db, { uid, logAct, notify }) => {
-        const id = uid('prop'), L2 = (s: string) => ({ en: s, ar: s });
-        const perProp = d.pricingMode === 'per_property';
-        const prop: OwnerProperty = {
-          id, ownerId: db.owner.id, name: L2(d.name.trim()), description: L2(d.description.trim()), type: d.type, university: d.university, area: d.area,
-          address: L2(d.address.trim()), contactPhone: d.phone, totalAreaM2: +d.totalArea || 0, floors: +d.floors || 1, bedrooms: +d.bedrooms || 1, bathrooms: +d.bathrooms || 1,
-          furnishing: d.furnishing, facilities: [...d.facilities], rules: d.rules.map(L2),
-          pricing: { mode: d.pricingMode, monthlyPrice: +d.monthlyPrice || undefined, deposit: +d.deposit || 0, includedUtilities: [...d.utilities], additionalUtilityCosts: L2(d.extraCosts),
-            minRentalMonths: +d.minMonths || 1, availableFrom: d.availableFrom, conditions: L2(d.conditions) },
-          photos: d.photos.filter((x) => x.progress === undefined).map((x) => ({ id: x.id, src: x.src })), coverPhotoId: d.coverPhotoId ?? undefined,
-          status: submit ? 'pending_approval' : 'draft', submittedAt: submit ? OWNER_TODAY : undefined, createdAt: OWNER_TODAY, updatedAt: OWNER_TODAY,
-        };
-        db.properties.unshift(prop);
-        d.rooms.forEach((r) => {
-          const rid = uid('room');
-          db.rooms.push({ id: rid, propertyId: id, name: L2(r.name), type: r.type, capacity: r.capacity, monthlyPrice: perProp ? 0 : r.type === 'private' ? r.price : 0,
-            furnishing: r.furnishing, bathroom: r.bathroom, description: L2(r.description), photos: [] });
-          r.beds.forEach((b) => db.beds.push({ id: uid('bed'), roomId: rid, propertyId: id, label: b.label, monthlyPrice: perProp ? 0 : r.type === 'private' ? r.price : b.price, status: b.status }));
-        });
-        if (submit) {
-          logAct('approval', `“${prop.name.en}” submitted for approval`, `«${prop.name.ar}» اتبعت للمراجعة`);
-          notify('approval', { en: 'Property submitted for approval', ar: 'العقار اتبعت للمراجعة' },
-            { en: `“${prop.name.en}” is pending review by the MAKANZA team.`, ar: `«${prop.name.ar}» مستني مراجعة فريق مكانزا.` }, `/owner/properties/${id}`);
-        }
-        return id;
-      });
+    createPropertyFromWizard(d, submit).then(async ({ id, submitFailed, photoError }) => {
+      await actions.reload();
       if (!mounted.current) return;
       setBusy(null);
       WZ.submitted = { id, submit }; WZ.data = null; WZ.errors = {}; bump();
       scrollTo({ top: 0 });
-      toast(submit ? t('Submitted for approval', 'اتبعت للمراجعة') : t('Draft saved', 'المسودة اتحفظت'));
+      if (photoError) toast(t(`Property saved, but the photos were not uploaded${photoError === 'upload_failed' ? '' : `: ${photoError}`} — add them from the property page`, `العقار اتحفظ، بس الصور متترفعتش${photoError === 'upload_failed' ? '' : `: ${photoError}`} — ضيفها من صفحة العقار`), 'alert');
+      if (submitFailed) toast(t(`Property saved, but ${submitFailed} listing(s) could not be submitted — open the property to retry`, `العقار اتحفظ، بس ${submitFailed} إعلان متبعتش للمراجعة — افتح العقار وحاول تاني`), 'alert');
+      else toast(submit ? t('Submitted for approval', 'اتبعت للمراجعة') : t('Saved — pending MAKANZA approval', 'اتحفظ — مستني موافقة مكانزا'));
       timers.current.push(setTimeout(() => {
         if (mounted.current && WZ.submitted?.id === id) { WZ.submitted = null; router.push(p('properties/' + id)); }
       }, 2600));
-    }, 900));
+    }, (e: unknown) => {
+      if (!mounted.current) return;
+      setBusy(null);
+      void actions.reload();
+      const code = e instanceof Error ? e.message : '';
+      toast(e instanceof ApiError ? e.field() ?? e.message
+        : code === 'location_unmatched' ? t('Choose the area again — it is not in the area list any more', 'اختار المنطقة تاني — مش موجودة في قائمة المناطق')
+        : code === 'type_unmatched' ? t('This property type is not available on MAKANZA yet', 'نوع العقار ده مش متاح على مكانزا لسه')
+        : t('Could not save the property', 'مقدرناش نحفظ العقار'), 'alert');
+    });
   };
 
   /* ---------- success state ---------- */

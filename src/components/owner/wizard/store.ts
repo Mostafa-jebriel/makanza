@@ -8,6 +8,7 @@
 import { useSyncExternalStore } from 'react';
 import type { I18n } from '@/lib/i18n';
 import type { BedStatus, Pricing } from '@/lib/owner/types';
+import { IMAGE_MAX_PER_UPLOAD, checkImageFiles } from '@/lib/api/owner';
 
 export interface WzBed { key: string; label: string; price: number; status: BedStatus }
 export interface WzRoom {
@@ -58,7 +59,7 @@ export function newRoom(i: I18n, n: number, type: 'private' | 'shared' = 'privat
 export function wzReset(i: I18n, phone: string) {
   WZ.step = 0; WZ.done = new Set(); WZ.submitted = null; WZ.errors = {};
   WZ.data = {
-    name: '', description: '', type: 'shared_apartment', university: 'bsu', area: 'bsu', address: '', phone, pin: false,
+    name: '', description: '', type: 'shared_apartment', university: 'bsu', area: '', address: '', phone, pin: false,
     totalArea: '', floors: 1, bedrooms: 2, bathrooms: 1, furnishing: 'furnished', facilities: ['wifi', 'kitchen'], rules: [i.t('No smoking indoors', 'ممنوع التدخين جوه الشقة')], ruleDraft: '',
     rooms: [newRoom(i, 1)], pricingMode: 'per_room', monthlyPrice: '', deposit: '', utilities: ['water'], extraCosts: '', minMonths: 5, availableFrom: '2026-12-15', conditions: '',
     photos: [], coverPhotoId: null,
@@ -76,6 +77,7 @@ export function wzValidate(i: I18n, d: WzData, step: StepKey): Record<string, st
   if (step === 'basic') {
     if (d.name.trim().length < 4) e.name = t('Enter a property name (4+ characters).', 'اكتب اسم العقار (٤ حروف أو أكتر).');
     if (d.description.trim().length < 30) e.description = t('Describe the property in at least 30 characters.', 'اوصف العقار في ٣٠ حرف على الأقل.');
+    if (!/^\d+$/.test(d.area)) e.area = t('Choose the area.', 'اختار المنطقة.');
     if (d.address.trim().length < 5) e.address = t('Enter the street address.', 'اكتب العنوان.');
     if (!/^\+?[\d\s]{10,16}$/.test(String(d.phone).trim())) e.phone = t('Enter a valid Egyptian phone number.', 'اكتب رقم مصري صحيح.');
   }
@@ -102,28 +104,31 @@ export function wzValidate(i: I18n, d: WzData, step: StepKey): Record<string, st
     if (!(+d.minMonths >= 1)) e.minMonths = t('At least 1 month.', 'شهر واحد على الأقل.');
   }
   if (step === 'photos') {
-    if (!d.photos.length) e.photos = t('Upload at least one photo — or use the sample photos.', 'ارفع صورة واحدة على الأقل — أو استخدم الصور التجريبية.');
-    if (d.photos.some((p) => p.progress !== undefined)) e.photos = t('Wait for uploads to finish.', 'استنى الرفع يخلص.');
+    // Only photos the owner picked (`local`) are uploaded on save (INT-10), so only they count here.
+    if (!d.photos.some((x) => x.local)) e.photos = t('Upload at least one photo of the property.', 'ارفع صورة واحدة على الأقل للعقار.');
   }
   return e;
 }
 
 /**
- * Local-only upload (design simulateUpload): FileReader data-URL preview + fake progress.
- * Integration point: replace with Firebase Storage uploadBytesResumable(), keeping {id, src, progress}.
+ * Add picked photos to the wizard as local previews (INT-08). Nothing is uploaded here: the photos are sent
+ * to `POST /landlord/properties/{id}/images` when the property is saved (`createPropertyFromWizard`).
+ * Files the API would refuse (type, size) and photos beyond one upload request are not added.
  */
-export function simulateUpload(d: WzData, files: FileList | File[], onDone: () => void) {
-  [...files].filter((f) => f.type.startsWith('image/')).forEach((file) => {
-    const ph: WzPhoto = { id: wuid('ph'), src: '', progress: 0, local: true };
+export function addPhotoFiles(d: WzData, files: FileList | File[], onAdded: (added: number, rejected: number, overLimit: number) => void) {
+  const { ok, rejected } = checkImageFiles(files);
+  const room = Math.max(0, IMAGE_MAX_PER_UPLOAD - d.photos.length);
+  const take = ok.slice(0, room);
+  if (!take.length) { onAdded(0, rejected, ok.length); return; }
+  let left = take.length;
+  take.forEach((file) => {
     const reader = new FileReader();
     reader.onload = () => {
-      ph.src = String(reader.result); d.photos.push(ph); if (!d.coverPhotoId) d.coverPhotoId = ph.id; bump();
-      const timer = setInterval(() => {
-        ph.progress = Math.min(100, (ph.progress ?? 0) + 8 + Math.random() * 18);
-        if (ph.progress >= 100) { clearInterval(timer); delete ph.progress; onDone(); }
-        bump();
-      }, 180);
+      const ph: WzPhoto = { id: wuid('ph'), src: String(reader.result), local: true };
+      d.photos.push(ph); if (!d.coverPhotoId) d.coverPhotoId = ph.id; bump();
+      if (--left === 0) onAdded(take.length, rejected, ok.length - take.length);
     };
+    reader.onerror = () => { if (--left === 0) onAdded(take.length, rejected, ok.length - take.length); };
     reader.readAsDataURL(file);
   });
 }

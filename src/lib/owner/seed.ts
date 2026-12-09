@@ -9,7 +9,7 @@ import { imgSrc } from '@/lib/listing';
 import type { Activity, Bed, BedStatus, Owner, OwnerMaintenance, OwnerNotif, OwnerProperty, OwnerRental, OwnerRequest, OwnerStudent, PaymentRecord, Photo, Pricing, Review, Room } from './types';
 
 const phS = (id: string, src: ImgName): Photo => ({ id, src: imgSrc(src) });
-export const OWNER_TODAY = "2026-11-25";
+export const OWNER_TODAY = new Date().toISOString().slice(0, 10);
 export const owners: Owner[] = [
   {
     id: "own-1",

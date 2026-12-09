@@ -2,22 +2,24 @@
 
 import Link from 'next/link';
 import { useRef, useState } from 'react';
-import { LISTINGS, TESTIMONIALS, type Listing } from '@/lib/data';
+import { TESTIMONIALS, type Listing } from '@/lib/data';
 import { daysAgo } from '@/lib/listing';
 import { Icon } from '@/components/Icon';
 import { PropertyCard, Stars } from '@/components/ui';
 import { useI18n } from '@/components/providers/AppProvider';
+import { usePublicListings } from '@/lib/api/useListings';
 
 /** "Most requested / Just added" tabbed horizontal collections. */
 export function Collections() {
-  const { t, num, href, isAr } = useI18n();
+  const { t, num, href, isAr, lang } = useI18n();
+  const { listings: LISTINGS } = usePublicListings(lang);
   const [tab, setTab] = useState<'popular' | 'fresh'>('popular');
   const track = useRef<HTMLDivElement>(null);
   const cols = {
     popular: {
-      label: t('Most requested', 'الأكثر طلباً'), icon: 'sparkle' as const,
-      sub: t('Places students asked about most this week (sample counts).', 'الأماكن اللي الطلبة سألوا عليها أكتر الأسبوع ده (أرقام تجريبية).'),
-      list: LISTINGS.slice().sort((a, b) => b.req - a.req).slice(0, 6), sort: 'pop',
+      label: t('Featured', 'مميز'), icon: 'sparkle' as const,
+      sub: t('Places highlighted by the MAKANZA team.', 'أماكن اختارها فريق مكانزا.'),
+      list: LISTINGS.slice().sort((a, b) => +!!b.featured - +!!a.featured || +b.verified - +a.verified).slice(0, 6), sort: 'rec',
     },
     fresh: {
       label: t('Just added', 'نزل جديد'), icon: 'plus' as const,
@@ -34,7 +36,7 @@ export function Collections() {
     el.scrollBy({ left: dir * w * (isAr ? -1 : 1), behavior: 'smooth' });
   };
   const meta = (p: Listing) => {
-    if (tab === 'popular') return <span className="col-stat"><b className="num">{num(p.req)}</b> {t('requests this week', 'طلب الأسبوع ده')}</span>;
+    if (tab === 'popular') return p.rating?.count ? <span className="col-stat"><b className="num">{num(p.rating.average ?? 0)}</b> ★ · {num(p.rating.count)} {t('reviews', 'تقييم')}</span> : <span className="col-stat">{p.verified ? t('Verified owner', 'مالك متوثق') : t('New on MAKANZA', 'جديد على مكانزا')}</span>;
     const d = daysAgo(p.added);
     return <span className="col-stat">{d === 0 ? t('Added today', 'نزل النهارده') : t(`Added ${d} days ago`, `نزل من ${num(d)} يوم`)}</span>;
   };

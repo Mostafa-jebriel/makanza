@@ -1,0 +1,62 @@
+/* Admin (staff) API — task 3.1, decision D71: only the Phase 6 Stage AC admin screens.
+   Routes: `routes/api/v1.php` admin prefix (permission-gated; Laravel is the security boundary).
+   - 6.11 reviews:      GET /admin/reviews (filter[status|reviewable_type|reported]), POST hide{reason}/restore, DELETE
+   - 6.06 reports:      GET /admin/reports (filter[status|reportable_type]); GET show moves open → reviewing; POST resolve{note}/dismiss{note?}
+   - 6.16 maintenance:  GET /admin/maintenance-requests; POST start/resolve{note}/reject{reason}/assign{assignee_id}/comments{body}
+   - 6.18 support:      GET /admin/support-cases (index is filtered by the caller's view permissions); POST messages{body,is_internal}/status{status,note}/assign{assignee_id}
+   Everything else under /admin stays in roadmap 7.3/7.7 (Stage D). */
+import { api, apiAll, apiData } from './client';
+import type { ApiMaintenance } from './portal';
+import type { ApiSupportCase, ApiSupportMessage, SupportStatus } from './support';
+import type { ReportReason, ReportTarget } from './reports';
+
+type Who = { id: number; name: string } | null;
+
+/* ---- 6.11 reviews ---- */
+export type AdminReviewStatus = 'published' | 'hidden';
+export interface ApiAdminReview {
+  id: number; rental_id: number | null; author: Who; reviewable_type: 'property' | 'user'; reviewable_id: number;
+  rating: number; comment: string | null; status: AdminReviewStatus; created_at: string; updated_at: string;
+}
+export const adminReviews = (filter: { status?: AdminReviewStatus; reported?: boolean } = {}) =>
+  apiAll<ApiAdminReview>('/admin/reviews', { 'filter[status]': filter.status, 'filter[reported]': filter.reported });
+export const hideReview = (id: number, reason: string) => apiData<ApiAdminReview>(`/admin/reviews/${id}/hide`, { method: 'POST', body: { reason } });
+export const restoreReview = (id: number) => apiData<ApiAdminReview>(`/admin/reviews/${id}/restore`, { method: 'POST' });
+export const deleteReview = (id: number) => api(`/admin/reviews/${id}`, { method: 'DELETE' });
+
+/* ---- 6.06 abuse reports ---- */
+export type AbuseStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed';
+export interface ApiAdminReport {
+  id: number; reportable_type: ReportTarget; reportable_id: number; reason: ReportReason; details: string | null; status: AbuseStatus;
+  reporter: Who; handled_by: Who; handled_at: string | null; resolution_note: string | null; created_at: string; updated_at: string;
+}
+export const adminReports = () => apiAll<ApiAdminReport>('/admin/reports');
+/** Opening a report: the backend moves `open` → `reviewing` (audited). */
+export const adminReport = (id: number) => apiData<ApiAdminReport>(`/admin/reports/${id}`);
+export const resolveReport = (id: number, note: string) => apiData<ApiAdminReport>(`/admin/reports/${id}/resolve`, { method: 'POST', body: { note } });
+export const dismissReport = (id: number, note?: string) => apiData<ApiAdminReport>(`/admin/reports/${id}/dismiss`, { method: 'POST', body: note ? { note } : {} });
+
+/* ---- 6.16 maintenance ---- */
+export interface ApiMaintComment { id: number; author: Who; body: string; created_at: string }
+export const adminMaintenance = () => apiAll<ApiMaintenance>('/admin/maintenance-requests');
+export const adminMaintenanceOne = (id: number) => apiData<ApiMaintenance>(`/admin/maintenance-requests/${id}`);
+export const maintStart = (id: number) => apiData<ApiMaintenance>(`/admin/maintenance-requests/${id}/start`, { method: 'POST' });
+export const maintResolve = (id: number, note: string) => apiData<ApiMaintenance>(`/admin/maintenance-requests/${id}/resolve`, { method: 'POST', body: { note } });
+export const maintReject = (id: number, reason: string) => apiData<ApiMaintenance>(`/admin/maintenance-requests/${id}/reject`, { method: 'POST', body: { reason } });
+/** Assignee must be the property owner or staff with `maintenance.manage`. */
+export const maintAssign = (id: number, assigneeId: number) => apiData<ApiMaintenance>(`/admin/maintenance-requests/${id}/assign`, { method: 'POST', body: { assignee_id: assigneeId } });
+export const maintComment = (id: number, body: string) => apiData<ApiMaintComment>(`/admin/maintenance-requests/${id}/comments`, { method: 'POST', body: { body } });
+export const maintAttachmentPath = (id: number) => `/admin/maintenance-attachments/${id}/download`;
+
+/* ---- 6.18 support cases ---- */
+export type ApiAdminSupportCase = ApiSupportCase & { assigned_to: Who; assigned_at: string | null };
+export const adminSupportCases = () => apiAll<ApiAdminSupportCase>('/admin/support-cases');
+export const adminSupportCase = (id: number) => apiData<ApiAdminSupportCase>(`/admin/support-cases/${id}`);
+export const supportMessage = (id: number, body: string, isInternal: boolean) =>
+  apiData<ApiSupportMessage>(`/admin/support-cases/${id}/messages`, { method: 'POST', body: { body, is_internal: isInternal } });
+/** `open` cannot be chosen; resolve needs open/in_progress (dispute: note required); close needs not-closed; in_progress from open/resolved. */
+export const supportSetStatus = (id: number, status: Exclude<SupportStatus, 'open'>, note?: string) =>
+  apiData<ApiAdminSupportCase>(`/admin/support-cases/${id}/status`, { method: 'POST', body: note ? { status, note } : { status } });
+/** Assignee must hold the case type's manage permission. */
+export const supportAssign = (id: number, assigneeId: number) => apiData<ApiAdminSupportCase>(`/admin/support-cases/${id}/assign`, { method: 'POST', body: { assignee_id: assigneeId } });
+export const adminSupportAttachmentPath = (id: number) => `/admin/support-attachments/${id}/download`;

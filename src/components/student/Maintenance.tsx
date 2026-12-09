@@ -8,23 +8,25 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
 import { L, type LText } from '@/lib/i18n';
-import { MAINT_PRIORITY, MAINT_STATUS } from '@/lib/portal/labels';
+import { MAINT_STATUS } from '@/lib/portal/labels';
 import { MAINT_CAT } from '@/lib/student/seed';
-import type { MaintCategory, Maintenance as MaintItem } from '@/lib/student/types';
+import type { MaintCategory } from '@/lib/student/types';
 import { Icon } from '@/components/Icon';
 import { useApp, useI18n } from '@/components/providers/AppProvider';
 import { usePortal } from '@/components/portal/StudentPortal';
 import { BackLink, EmptyState, Field, PageHead, PropCell, StatusPill, useFakeLoad } from '@/components/portal/ui';
-import { KV, NoRentalState, PRIO_C, maintImg } from './req/shared';
+import { KV, NoRentalState, maintImg } from './req/shared';
+import { MAINT_FILE_MAX_BYTES, MAINT_FILE_TYPES } from '@/lib/api/portal';
+import { MaintAttachments } from '@/components/portal/MaintAttachments';
+import { ApiError } from '@/lib/api/client';
 
 const gap = (v: string) => ({ ['--gap' as string]: v }) as CSSProperties;
-type Prio = MaintItem['priority'];
-const PRIOS: Prio[] = ['low', 'medium', 'high', 'urgent'];
 const MAX_PHOTOS = 4;
 
 /* Filter + draft state survive navigation (design module-level MF / MNEW). */
-let MF = { status: '', prio: '' };
-let MNEW: { photos: string[]; category: MaintCategory | ''; priority: Prio } = { photos: [], category: '', priority: 'medium' };
+// Priority is frontend-only (no API field), so it is hidden everywhere (D74).
+let MF = { status: '' };
+let MNEW: { photos: string[]; category: MaintCategory | '' } = { photos: [], category: '' };
 
 /* ---------- list ---------- */
 export function Maintenance() {
@@ -36,7 +38,7 @@ export function Maintenance() {
 
   const a = api.activeRental();
   const all = api.maintenance();
-  const l = all.filter((m) => (!f.status || m.status === f.status) && (!f.prio || m.priority === f.prio));
+  const l = all.filter((m) => !f.status || m.status === f.status);
   const ap = a ? api.property(a.propertyId) : null;
 
   const addBtn = a
@@ -65,10 +67,6 @@ export function Maintenance() {
             <option value="">{t('All statuses', 'كل الحالات')}</option>
             {Object.entries(MAINT_STATUS).map(([k, v]) => <option key={k} value={k}>{lt(v.label)}</option>)}
           </select>
-          <select className="select" value={f.prio} onChange={(e) => setF({ ...f, prio: e.target.value })} aria-label={t('Priority', 'الأولوية')}>
-            <option value="">{t('All priorities', 'كل الأولويات')}</option>
-            {Object.entries(MAINT_PRIORITY).map(([k, v]) => <option key={k} value={k}>{lt(v.label)}</option>)}
-          </select>
           <span className="fcount">{t(`${l.length} requests`, `${num(l.length)} طلب`)}</span>
         </div>
       )}
@@ -76,7 +74,7 @@ export function Maintenance() {
         <div className="tbl-wrap"><table className="tbl">
           <thead><tr>
             <th>{t('Request', 'الطلب')}</th><th>{t('Property · room', 'العقار · المكان')}</th><th>{t('Submitted', 'اتبعت')}</th>
-            <th>{t('Priority', 'الأولوية')}</th><th>{t('Status', 'الحالة')}</th><th><span className="sr-only">{t('Open', 'افتح')}</span></th>
+<th>{t('Status', 'الحالة')}</th><th><span className="sr-only">{t('Open', 'افتح')}</span></th>
           </tr></thead>
           <tbody>
             {l.map((m) => {
@@ -86,12 +84,11 @@ export function Maintenance() {
                 <tr key={m.id} className="clickable" tabIndex={0} role="link" aria-label={`${lt(m.title)} · ${m.id.toUpperCase()}`}
                   onClick={() => go(m.id)} onKeyDown={(e) => { if (e.key === 'Enter') go(m.id); }}>
                   <td><div className="row" style={gap('12px')}>
-                    <span className="feed-ic t-terra" style={{ borderInlineStart: `3px solid ${PRIO_C[m.priority]}` }}><Icon name={cat[1]} /></span>
+                    <span className="feed-ic t-terra"><Icon name={cat[1]} /></span>
                     <div><b style={{ color: 'var(--cedar)' }}>{lt(m.title)}</b><br /><small className="muted-s num">{m.id.toUpperCase()} · {lt(cat[0])}</small></div>
                   </div></td>
                   <td><b style={{ fontWeight: 600 }}>{lt(api.property(r?.propertyId)?.name)}</b><br /><small className="muted-s">{lt(m.space)}</small></td>
                   <td className="nowrap muted-s">{fmt.fdate(m.submittedAt)}</td>
-                  <td><StatusPill map={MAINT_PRIORITY} k={m.priority} /></td>
                   <td><StatusPill map={MAINT_STATUS} k={m.status} /></td>
                   <td><Icon name="chevR" size="sm" /></td>
                 </tr>
@@ -101,7 +98,7 @@ export function Maintenance() {
         </table></div>
       ) : all.length
         ? <EmptyState title={t('No requests match', 'مفيش طلبات مطابقة')} body=""
-            action={<button type="button" className="btn btn-outline" onClick={() => setF({ status: '', prio: '' })}>{t('Clear filters', 'امسح الفلاتر')}</button>} />
+            action={<button type="button" className="btn btn-outline" onClick={() => setF({ status: '' })}>{t('Clear filters', 'امسح الفلاتر')}</button>} />
         : <EmptyState title={t('No maintenance requests', 'مفيش طلبات صيانة')}
             body={a ? t('Something broken or not working? Let your landlord know.', 'في حاجة بايظة؟ بلّغ المالك.') : t('Maintenance requests are linked to an active rental.', 'طلبات الصيانة مربوطة بإيجار حالي.')}
             action={a ? addBtn : undefined} />}
@@ -124,11 +121,10 @@ export function MaintenanceNew() {
   const [notes, setNotes] = useState('');
   const [space, setSpace] = useState(0);
   const [category, setCategory] = useState<MaintCategory | ''>(() => MNEW.category);
-  const [priority, setPriority] = useState<Prio>(() => MNEW.priority);
   const [photos, setPhotos] = useState<string[]>(() => MNEW.photos);
   const [errors, setErrors] = useState<Partial<Record<ErrKey, string>>>({});
   const [over, setOver] = useState(false);
-  useEffect(() => { MNEW = { photos, category, priority }; }, [photos, category, priority]);
+  useEffect(() => { MNEW = { photos, category }; }, [photos, category]);
 
   const titleRef = useRef<HTMLInputElement>(null);
   const catRef = useRef<HTMLDivElement>(null);
@@ -158,7 +154,10 @@ export function MaintenanceNew() {
 
   const addPhotos = (files: FileList | null) => {
     if (!files) return;
-    const fs = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    // The API accepts JPEG, PNG and WebP photos up to 5 MB (PDF too, but this picker shows photo previews).
+    const all = Array.from(files);
+    const fs = all.filter((f) => MAINT_FILE_TYPES.includes(f.type) && f.type !== 'application/pdf' && f.size <= MAINT_FILE_MAX_BYTES);
+    if (fs.length < all.length) toast(t('Some files were skipped — use JPG, PNG or WebP photos up to 5 MB', 'بعض الملفات اتشالت — استخدم صور JPG أو PNG أو WebP لحد ٥ ميجا'), 'alert');
     const room = MAX_PHOTOS - photosRef.current.length;
     if (fs.length > room) toast(t('Up to 4 photos', 'لحد ٤ صور'), 'alert');
     fs.slice(0, Math.max(0, room)).forEach((f) => {
@@ -184,18 +183,18 @@ export function MaintenanceNew() {
     }
     fakeLoad(() => {
       const tt = title.trim(), desc = description.trim(), n = notes.trim();
-      try {
-        const id = actions.createMaintenance({
-          title: L(tt, tt), description: L(desc, desc), category: category as MaintCategory, priority,
-          space: spaces[space] ?? spaces[0], images: [...photos], notes: L(n, n),
-        });
-        MNEW = { photos: [], category: '', priority: 'medium' };
+      actions.createMaintenance({
+        title: L(tt, tt), description: L(desc, desc), category: category as MaintCategory, priority: 'medium',
+        space: spaces[space] ?? spaces[0], images: [...photos], notes: L(n, n), inMyRoom: space === 0,
+      }).then(({ id, failedPhotos }) => {
+        MNEW = { photos: [], category: '' };
         router.push(p('maintenance/' + id));
-        toast(t('Request sent to your landlord', 'الطلب اتبعت للمالك'));
-      } catch {
-        toast(t('You can’t submit maintenance requests', 'مش هينفع تبعت طلب صيانة'), 'alert');
-      }
-    }, 800);
+        if (failedPhotos) toast(t(`Request sent, but ${failedPhotos} photo(s) could not be uploaded`, `الطلب اتبعت، بس ${failedPhotos} صورة متترفعتش`), 'alert');
+        else toast(t('Request sent to your landlord', 'الطلب اتبعت للمالك'));
+      }, (e: unknown) => {
+        toast(e instanceof ApiError ? e.field() ?? e.message : t('Could not send the request', 'مقدرناش نبعت الطلب'), 'alert');
+      });
+    }, 0);
   };
 
   return (
@@ -231,24 +230,15 @@ export function MaintenanceNew() {
               {spaces.map((s, i) => <option key={i} value={i}>{lt(s)}</option>)}
             </select>
           </Field>
-          <Field label={t('Priority', 'الأولوية')} hint={t('Urgent = safety risk, no water, no electricity or locked out.', 'عاجل = خطر، أو مفيش مية/كهربا، أو مقفول عليك برة.')}>
-            <div className="seg prio" style={{ display: 'flex' }} role="group" aria-label={t('Priority', 'الأولوية')}>
-              {PRIOS.map((k) => (
-                <button key={k} type="button" className={priority === k ? 'is-on' : ''} aria-pressed={priority === k} onClick={() => setPriority(k)} style={{ flex: 1, justifyContent: 'center' }}>
-                  <i style={{ width: 8, height: 8, borderRadius: '50%', background: PRIO_C[k] }} />{lt(MAINT_PRIORITY[k].label)}
-                </button>
-              ))}
-            </div>
-          </Field>
           <div className="full">
             <Field label={t('Photos', 'الصور')}>
               <label className={`drop ${over ? 'is-over' : ''}`} tabIndex={0} role="button" aria-label={t('Add photos of the problem', 'ضيف صور للمشكلة')}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileRef.current?.click(); } }}
                 onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
-                <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addPhotos(e.target.files); e.target.value = ''; }} />
+                <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(e) => { addPhotos(e.target.files); e.target.value = ''; }} />
                 <Icon name="camera" />
                 <b style={{ color: 'var(--cedar)' }}>{t('Add photos of the problem', 'ضيف صور للمشكلة')}</b>
-                <span className="muted-s">{t('Up to 4 images · JPG or PNG', 'لحد ٤ صور · JPG أو PNG')}</span>
+                <span className="muted-s">{t('Up to 4 images · JPG, PNG or WebP · 5 MB each', 'لحد ٤ صور · JPG أو PNG أو WebP · ٥ ميجا للصورة')}</span>
               </label>
               <div className="photos" id="mPhotos" style={{ marginTop: 12 }}>
                 {photos.map((ph, i) => (
@@ -305,16 +295,16 @@ export function MaintenanceDetail({ id }: { id: string }) {
   const sendFollow = () => {
     const v = follow.trim();
     if (v.length < 3) { followRef.current?.focus(); toast(t('Write a short follow-up', 'اكتب متابعة قصيرة'), 'alert'); return; }
-    actions.addFollowUp(m.id, v);
-    setFollow('');
-    toast(t('Follow-up sent (demo)', 'المتابعة اتبعتت (تجريبي)'), 'send');
+    actions.addFollowUp(m.id, v).then(
+      () => { setFollow(''); toast(t('Follow-up sent', 'المتابعة اتبعتت'), 'send'); },
+      () => toast(t('Could not send the follow-up', 'مقدرناش نبعت المتابعة'), 'alert'),
+    );
   };
 
   const rows: [string, ReactNode][] = [
     [t('Property', 'العقار'), lt(pr?.name)],
     [t('Location', 'المكان'), lt(m.space)],
     [t('Category', 'النوع'), lt(cat[0])],
-    [t('Priority', 'الأولوية'), <StatusPill key="p" map={MAINT_PRIORITY} k={m.priority} />],
     [t('Submitted', 'اتبعت'), fmt.fdate(m.submittedAt)],
     ...(lt(m.notes) ? [[t('Additional notes', 'ملاحظات'), lt(m.notes)] as [string, ReactNode]] : []),
   ];
@@ -325,7 +315,7 @@ export function MaintenanceDetail({ id }: { id: string }) {
       <PageHead
         title={lt(m.title)}
         sub={<><span className="num">{m.id.toUpperCase()}</span> · {lt(cat[0])} · {t('submitted', 'اتبعت')} {fmt.fdate(m.submittedAt)}</>}
-        actions={<><StatusPill map={MAINT_PRIORITY} k={m.priority} /><StatusPill map={MAINT_STATUS} k={m.status} /></>}
+        actions={<StatusPill map={MAINT_STATUS} k={m.status} />}
       />
       <div className="grid-2 grid-side-r">
         <div className="stack" style={gap('20px')}>
@@ -340,6 +330,10 @@ export function MaintenanceDetail({ id }: { id: string }) {
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   {m.images.map((k, i) => <img key={i} src={maintImg(k)} alt={`${t('Photo', 'صورة')} ${num(i + 1)}`} className="mphoto" />)}
                 </div>
+              </>}
+              {!!m.attachments?.length && <>
+                <h3 className="h4" style={{ margin: '18px 0 10px' }}>{t('Attachments', 'المرفقات')}</h3>
+                <MaintAttachments items={m.attachments} role="tenant" />
               </>}
             </div>
           </section>

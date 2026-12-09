@@ -7,6 +7,8 @@ import { useApp } from '@/components/providers/AppProvider';
 import { AuthShell } from './AuthShell';
 import { useFakeSubmit } from './useForm';
 import { DASHBOARD_PATH } from '@/lib/auth';
+import { resendVerification } from '@/lib/api/auth';
+import { ApiError } from '@/lib/api/client';
 
 const LEN = 6;
 const RESEND_S = 30;
@@ -48,7 +50,17 @@ export function Verify() {
     setDigits(Array.from({ length: LEN }, (_, k) => d[k] || ''));
     boxes.current[Math.min(d.length, LEN - 1)]?.focus();
   };
-  const resend = () => { toast(t('New code sent', 'اتبعت كود جديد'), 'chat'); setLeft(RESEND_S); setRound((r) => r + 1); };
+  // D68: phone codes are not available yet — nothing is sent and nothing is verified here.
+  const resend = () => { toast(t('Not sent — phone verification is not available yet', 'متبعتش — تأكيد الرقم مش متاح لسه'), 'info'); setLeft(RESEND_S); setRound((r) => r + 1); };
+  const [emailBusy, setEmailBusy] = useState(false);
+  const resendEmail = () => {
+    if (emailBusy) return;
+    setEmailBusy(true);
+    resendVerification().then(
+      () => { setEmailBusy(false); toast(t('Verification email sent — open the link in it', 'إيميل التأكيد اتبعت — افتح اللينك اللي فيه'), 'mail'); },
+      (e: unknown) => { setEmailBusy(false); toast(e instanceof ApiError ? e.field() ?? e.message : t('Could not send the email', 'مقدرناش نبعت الإيميل'), 'alert'); },
+    );
+  };
 
   const ph = user?.phone ?? '1012344821';
   const maskedPhone = `+20 ${ph.slice(0, 2)} •••• ${ph.slice(-4)}`;
@@ -58,7 +70,7 @@ export function Verify() {
     if (!complete) return;
     // Students continue to profile setup; owners/admins go straight to their dashboard.
     const next = user && user.role !== 'student' ? DASHBOARD_PATH[user.role] : '/profile-setup';
-    run(() => { router.push(href(next)); toast(t('Number verified', 'الرقم اتأكد'), 'verified'); });
+    run(() => { router.push(href(next)); toast(t('Not verified — phone verification is not available yet', 'متأكدش — تأكيد الرقم مش متاح لسه'), 'info'); });
   };
 
   return (
@@ -67,7 +79,8 @@ export function Verify() {
         <Icon name="phone" size="lg" />
       </span>
       <h1 className="h2">{t('Verify your number', 'أكّد رقمك')}</h1>
-      <p className="muted">{t('We sent a 6-digit code to', 'بعتنا كود من ٦ أرقام على')} <b dir="ltr" style={{ color: 'var(--ink)' }}>{maskedPhone}</b></p>
+      <div className="notice" style={{ marginTop: 12 }}><Icon name="info" /><span><b>{t('Not available yet.', 'مش متاح لسه.')}</b> {t('Phone codes can’t be sent yet, so this screen doesn’t verify anything. Your email is verified with the link we email you.', 'أكواد الموبايل مينفعش تتبعت لسه، فالشاشة دي مش بتأكد حاجة. إيميلك بيتأكد باللينك اللي بنبعته على إيميلك.')}</span></div>
+      <p className="muted" style={{ marginTop: 12 }}>{t('A 6-digit code will be sent to', 'كود من ٦ أرقام هيتبعت على')} <b dir="ltr" style={{ color: 'var(--ink)' }}>{maskedPhone}</b></p>
       <form noValidate style={{ marginTop: 28 }} onSubmit={onSubmit}>
         <div className="otp" role="group" aria-label={t('Verification code', 'كود التأكيد')}>
           {digits.map((v, i) => (
@@ -87,7 +100,7 @@ export function Verify() {
             />
           ))}
         </div>
-        <p className="hint" style={{ marginTop: 10 }}>{t('Demo: type any 6 digits.', 'تجريبي: اكتب أي ٦ أرقام.')}</p>
+        <p className="hint" style={{ marginTop: 10 }}>{t('Not available yet — any code you type is not checked.', 'مش متاح لسه — أي كود تكتبه مش بيتشيك.')}</p>
         <button className={`btn btn-primary btn-lg btn-block${loading ? ' is-loading' : ''}`} type="submit" style={{ marginTop: 24 }} disabled={!complete} aria-busy={loading}>
           {t('Verify', 'تأكيد')}
         </button>
@@ -99,6 +112,11 @@ export function Verify() {
           <button type="button" className="link" onClick={resend}>{t('Resend code', 'ابعت الكود تاني')}</button>
         )}
       </p>
+      {user && !user.emailVerified && (
+        <p className="muted" style={{ textAlign: 'center', marginTop: 8, fontSize: 14.5 }}>
+          <button type="button" className="link" onClick={resendEmail} disabled={emailBusy} aria-busy={emailBusy}><Icon name="mail" size="xs" />{t('Resend the verification email', 'ابعت إيميل التأكيد تاني')}</button>
+        </p>
+      )}
     </AuthShell>
   );
 }

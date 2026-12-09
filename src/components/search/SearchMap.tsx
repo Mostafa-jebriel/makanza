@@ -1,15 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import { AREAS, LISTINGS, UNIS, type Listing } from '@/lib/data';
+import { AREAS, UNIS, type Listing } from '@/lib/data';
 import { Icon } from '@/components/Icon';
 import { useApp } from '@/components/providers/AppProvider';
 
-/** Schematic (not-to-scale) map of the results with price pins. Sample pins only. */
+/** Schematic (not-to-scale) map of the results with price pins; pin positions are illustrative, not real coordinates. */
 export function SearchMap({ list }: { list: Listing[] }) {
   const { i18n, toast } = useApp();
   const { t, lt, money, href } = i18n;
-  const demo = () => toast(t('This is a prototype action', 'ده أكشن تجريبي'), 'sparkle');
+  const noZoom = () => toast(t('Zoom isn’t available on this schematic map', 'التكبير مش متاح في الخريطة التوضيحية دي'), 'info');
   return (
     <div className="map" role="region" aria-label={t('Schematic map of results', 'خريطة توضيحية للنتايج')}>
       <svg className="base" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -27,7 +27,7 @@ export function SearchMap({ list }: { list: Listing[] }) {
       <span className="mlabel" style={{ left: '84%', top: '90%', background: 'transparent', color: 'var(--olive)' }}>{t('New Beni Suef', 'بني سويف الجديدة')}</span>
       {list.map((p) => {
         const a = AREAS[p.area];
-        const off = LISTINGS.filter((x) => x.area === p.area).findIndex((x) => x.id === p.id);
+        const off = list.filter((x) => x.area === p.area).findIndex((x) => x.id === p.id);
         const x = a.x + ((off % 3) - 1) * 7;
         const y = a.y + Math.floor(off / 3) * 8 + (off % 2 ? 5 : -3);
         return (
@@ -37,10 +37,10 @@ export function SearchMap({ list }: { list: Listing[] }) {
         );
       })}
       <div className="map-ctrl">
-        <button type="button" aria-label="+" onClick={demo}><Icon name="plus" size="sm" /></button>
-        <button type="button" aria-label="-" onClick={demo}><Icon name="minus" size="sm" /></button>
+        <button type="button" aria-label="+" onClick={noZoom}><Icon name="plus" size="sm" /></button>
+        <button type="button" aria-label="-" onClick={noZoom}><Icon name="minus" size="sm" /></button>
       </div>
-      <span className="map-note"><Icon name="info" size="xs" /> {t('Schematic map · not to scale · sample pins', 'خريطة توضيحية · مش بمقياس رسم · نقاط تجريبية')}</span>
+      <span className="map-note"><Icon name="info" size="xs" /> {t('Schematic map · not to scale · approximate pin positions', 'خريطة توضيحية · مش بمقياس رسم · أماكن النقاط تقريبية')}</span>
     </div>
   );
 }

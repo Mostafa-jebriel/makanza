@@ -15,7 +15,7 @@ import { Field, Overlay, PageHead, Pill, StatusPill, useFakeLoad } from '@/compo
 import { useI18n } from '@/components/providers/AppProvider';
 import { useAdmin } from '../AdminPortal';
 import { DataTable } from '../DataTable';
-import { KV, Person, Section } from '../ui';
+import { KV, MockTag, Person, Section } from '../ui';
 import { ModalFoot, hasErrs, useSectionGroups, useSectionTitle, type Errs } from './shared';
 
 const ASSIGNABLE = (Object.keys(ROLES) as AdminRole[]).filter((r) => r !== 'founder');
@@ -61,7 +61,7 @@ function AdminsInner({ openId }: { openId?: string }) {
   return (
     <>
       <PageHead title={t('Admins & permissions', 'الأدمنز والصلاحيات')} sub={t('Who can access the console and what each role can open.', 'مين يقدر يدخل اللوحة وكل دور يفتح إيه.')}
-        actions={founder ? <button type="button" className="btn btn-primary btn-sm" onClick={() => setInviting(true)}><Icon name="plus" size="sm" />{t('Invite admin', 'ضيف أدمن')}</button> : undefined} />
+        actions={<><MockTag />{founder && <button type="button" className="btn btn-primary btn-sm" onClick={() => setInviting(true)}><Icon name="plus" size="sm" />{t('Invite admin', 'ضيف أدمن')}</button>}</>} />
       <DataTable<Admin>
         id="adm" rows={db.admins} rowKey={(a) => a.id} pageSize={10}
         placeholder={t('Search admins…', 'دوّر في الأدمنز…')}

@@ -6,7 +6,9 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Icon } from '@/components/Icon';
 import { useApp } from '@/components/providers/AppProvider';
 import { AuthShell, AuthSwitch, FieldError, PasswordField, PhoneField } from './AuthShell';
-import { shake, useFakeSubmit, useForm } from './useForm';
+import { shake, useForm, useSubmit } from './useForm';
+import { ApiError } from '@/lib/api/client';
+import { DASHBOARD_PATH } from '@/lib/auth';
 import { gap } from './style';
 
 /** Password strength 0–4, same scoring as the prototype. */
@@ -30,7 +32,7 @@ export function SignUp({ initialRole = 'student' }: { initialRole?: 'student' | 
   const [role, setRole] = useState<'student' | 'owner'>(initialRole);
   const [terms, setTerms] = useState(false);
   const termsRef = useRef<HTMLLabelElement>(null);
-  const [loading, run] = useFakeSubmit();
+  const [loading, run] = useSubmit();
 
   const score = pwScore(form.values.newpw ?? '');
   const pwHints = [
@@ -44,18 +46,26 @@ export function SignUp({ initialRole = 'student' }: { initialRole?: 'student' | 
     if (!terms) shake(termsRef.current);
     if (!fieldsOk || !terms) { toast(t('Please check the highlighted fields', 'راجع الخانات المعلّمة'), 'alert'); return; }
     const v = form.values;
-    run(() => {
-      const res = register({ role, first: v.first.trim(), last: v.last.trim(), email: v.email, phone: v.phone, password: v.newpw });
-      if (!res.ok) {
-        form.focus(res.taken);
-        toast(res.taken === 'email'
-          ? t('An account with this email already exists — sign in instead.', 'فيه حساب بالإيميل ده — ادخل بيه.')
-          : t('An account with this mobile number already exists — sign in instead.', 'فيه حساب برقم الموبايل ده — ادخل بيه.'), 'alert', [href('/signin'), t('Sign in', 'ادخل')]);
-        return;
+    run(async () => {
+      try {
+        const u = await register({
+          name: `${v.first.trim()} ${v.last.trim()}`, email: v.email.trim().toLowerCase(), password: v.newpw,
+          role: role === 'owner' ? 'landlord' : 'tenant', phone: v.phone ? `+20${v.phone.replace(/\D/g, '').replace(/^0/, '')}` : undefined, locale: i18n.lang,
+        });
+        // The API emails a verification link; students then complete their profile, owners land on their dashboard.
+        router.push(href(u.role === 'student' ? '/profile-setup' : DASHBOARD_PATH[u.role]));
+        toast(t('Account created — check your email to verify it', 'الحساب اتعمل — راجع إيميلك عشان تأكده'), 'mail');
+      } catch (err) {
+        const e2 = err instanceof ApiError ? err : null;
+        if (e2?.errors.email) {
+          form.focus('email');
+          toast(t('An account with this email already exists — sign in instead.', 'فيه حساب بالإيميل ده — ادخل بيه.'), 'alert', [href('/signin'), t('Sign in', 'ادخل')]);
+        } else if (e2?.errors.password) {
+          form.focus('newpw'); toast(e2.field('password') ?? '', 'alert');
+        } else {
+          toast(e2?.field() ?? e2?.message ?? t('Something went wrong', 'حصلت مشكلة'), 'alert');
+        }
       }
-      // Both verify their number next; students then set up their profile, owners land on their dashboard.
-      router.push(href('/verify'));
-      toast(t('We sent you a code', 'بعتنالك كود'), 'chat');
     });
   };
 

@@ -23,7 +23,7 @@ export const OPEN_REQ = ['new', 'under_review'];
 
 /** README rule: a student's phone shows only after acceptance or when they have a rental. */
 export const canSeePhone = (db: OwnerDB, r: OwnerRequest) =>
-  r.status === 'accepted' || db.rentals.some((x) => x.studentId === r.studentId && ['active', 'upcoming'].includes(x.status));
+  r.status === 'accepted' || r.status === 'completed' || db.rentals.some((x) => x.studentId === r.studentId && ['active', 'upcoming'].includes(x.status));
 
 /** Module-level filter object (design RF/TF/…) mirrored into React state, so filters survive navigation. */
 export function useModuleFilter<T extends object>(store: T) {
@@ -63,7 +63,6 @@ export function RentalKV({ r }: { r: OwnerRental }) {
     [t('End', 'النهاية'), fmt.fdate(r.endDate)],
     [t('Monthly rent', 'الإيجار الشهري'), money(r.monthlyRent)],
     [t('Deposit', 'التأمين'), money(r.deposit)],
-    [t('Agreement signed', 'العقد ممضي'), r.agreementSigned ? t('Yes', 'أيوه') : t('No', 'لأ')],
     [t('Status', 'الحالة'), <StatusPill key="s" map={RENTAL_STATUS} k={r.status} />],
     ...(r.sourceRequestId ? [[t('From request', 'من طلب'), r.sourceRequestId] as [string, ReactNode]] : []),
     ...(r.notes ? [[t('Notes', 'ملاحظات'), r.notes] as [string, ReactNode]] : []),

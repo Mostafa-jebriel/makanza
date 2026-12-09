@@ -96,7 +96,7 @@ export function createAdminApi(db: AdminDB) {
   };
 
   /** Sidebar badge counts (a-shell.js). */
-  const counts = () => ({ properties: DB.properties.filter(p=>p.status==='pending').length, owners: DB.owners.filter(o=>o.status==='pending').length, complaints: DB.tickets.filter(t=>t.status==='open'||t.status==='escalated').length, reviews: DB.reviews.filter(r=>r.status==='reported'||r.status==='pending').length, maintenance: DB.maintenance.filter(m=>m.escalated && m.status!=='resolved').length, revenue: DB.commissions.filter(c=>c.status==='overdue').length });
+  const counts = () => ({ properties: DB.properties.filter(p=>p.status==='pending').length, owners: DB.owners.filter(o=>o.status==='pending').length, revenue: DB.commissions.filter(c=>c.status==='overdue').length });
   /** `can(section, role)` — role is required here (the design defaulted to UI.role). */
   const can = (sec: AdminSection | string, role: AdminRole) => canWith(DB, sec, role);
 

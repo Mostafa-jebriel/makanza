@@ -5,12 +5,14 @@ import { OWNERS, type Listing } from '@/lib/data';
 import { imgSrc } from '@/lib/listing';
 import { Icon } from '@/components/Icon';
 import { useApp } from '@/components/providers/AppProvider';
+import { startConversation } from '@/lib/api/messaging';
+import { ApiError } from '@/lib/api/client';
 
-/** "Message the owner" sheet, rendered through openModal(). Messages are a prototype action (nothing is sent). */
+/** "Message the owner" sheet, rendered through openModal(). Sends `POST /conversations` (students only). */
 export function ContactOwnerModal({ p }: { p: Listing }) {
-  const { i18n, closeModal, toast } = useApp();
-  const { t, lt } = i18n;
-  const o = OWNERS[p.owner];
+  const { i18n, closeModal, toast, user } = useApp();
+  const { t, lt, href } = i18n;
+  const o = p.ownerData ?? OWNERS[p.owner];
   const [text, setText] = useState('');
   const [err, setErr] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -29,18 +31,20 @@ export function ContactOwnerModal({ p }: { p: Listing }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!valid(text)) { setErr(true); ta.current?.focus(); return; }
+    if (!user) { closeModal(); toast(t('Sign in as a student to message owners', 'ادخل بحساب طالب عشان تكلم الملاك'), 'user', [href('/signin'), t('Sign in', 'ادخل')]); return; }
+    if (user.role !== 'student' || !p.apiId) { toast(t('Only student accounts can message owners', 'حسابات الطلبة بس اللي تقدر تكلم الملاك'), 'info'); return; }
     setBusy(true);
-    timer.current = setTimeout(() => {
-      closeModal();
-      toast(t('Message sent to the owner (prototype)', 'الرسالة اتبعتت للمالك (تجريبي)'), 'chat');
-    }, 700);
+    startConversation(p.apiId, text.trim()).then(
+      () => { closeModal(); toast(t('Message sent to the owner', 'الرسالة اتبعتت للمالك'), 'chat'); },
+      (e) => { setBusy(false); toast(e instanceof ApiError ? (e.field() ?? e.message) : t('Could not send the message', 'مقدرناش نبعت الرسالة'), 'alert'); },
+    );
   };
 
   return (
     <>
       <div className="sheet-grab" />
       <div className="sheet-head">
-        <h2 className="h4">{t('Message', 'رسالة لـ')} {lt(o.name)}</h2>
+        <h2 className="h4">{t('Message', 'رسالة لـ')} {lt(o?.name)}</h2>
         <button type="button" className="icon-btn" onClick={closeModal} aria-label={t('Close', 'إغلاق')}><Icon name="close" /></button>
       </div>
       <form className="sheet-body stack" style={{ '--gap': '14px', paddingTop: 16 } as React.CSSProperties} noValidate onSubmit={submit}>

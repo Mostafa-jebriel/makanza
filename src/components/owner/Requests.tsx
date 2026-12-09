@@ -14,7 +14,7 @@ import { OPEN_REQ, RequestCard, useModuleFilter } from './ops/shared';
 import { useOps } from './ops/overlays';
 
 const RF = { q: '', kind: '', prop: '', status: 'open', date: '' };
-const TABS = ['open', 'new', 'under_review', 'accepted', 'rejected', 'cancelled', 'expired', 'all'];
+const TABS = ['open', 'new', 'under_review', 'accepted', 'completed', 'rejected', 'cancelled', 'expired', 'no_show', 'all'];
 
 export function OwnerRequests() {
   const { t, lt, num } = useI18n();

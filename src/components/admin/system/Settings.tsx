@@ -11,7 +11,7 @@ import { Avatar, Field, Overlay, PageHead, useFakeLoad } from '@/components/port
 import { useI18n } from '@/components/providers/AppProvider';
 import { useLangSwitch } from '@/components/layout/Chrome';
 import { useAdmin } from '../AdminPortal';
-import { PropTag, Section } from '../ui';
+import { MockTag, PropTag, Section } from '../ui';
 import { ModalFoot, SwitchRow, hasErrs, type Errs } from './shared';
 
 type SetTab = 'platform' | 'commission' | 'notif' | 'security' | 'profile';
@@ -25,7 +25,8 @@ export function SettingsScreen() {
   ];
   return (
     <>
-      <PageHead title={t('System settings', 'إعدادات النظام')} sub={t('Platform configuration. Sensitive changes always ask for confirmation.', 'إعدادات المنصة. التغييرات الحساسة دايماً بتطلب تأكيد.')} />
+      <PageHead title={t('System settings', 'إعدادات النظام')} sub={t('Platform configuration. Sensitive changes always ask for confirmation.', 'إعدادات المنصة. التغييرات الحساسة دايماً بتطلب تأكيد.')}
+        actions={<MockTag>{t('Mock settings · not saved to the API', 'إعدادات تجريبية · مش بتتحفظ في الـ API')}</MockTag>} />
       <div className="set-wrap">
         <nav className="set-nav" aria-label={t('Settings sections', 'أقسام الإعدادات')}>
           {tabs.map(([k, l, i]) => (

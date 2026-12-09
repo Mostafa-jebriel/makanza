@@ -1,11 +1,20 @@
-import { TYPES, UNIS, type ImgName, type Listing, type RequestStatus, type Unit } from './data';
+import { AREAS, TYPES, UNIS, type ImgName, type Listing, type RequestStatus, type Unit } from './data';
 import type { I18n } from './i18n';
 
-/** Path of a bundled listing/brand photo. */
-export const imgSrc = (name: ImgName) => `/img/${name}.webp`;
+/** Path of a bundled listing/brand photo, or an image URL from the API as-is. */
+export const imgSrc = (name: ImgName | string) => (/^(https?:|data:|blob:|\/)/.test(name) ? name : `/img/${name}.webp`);
+
+/** Location label of a listing: the API location name when present, else the sample area. */
+export const areaShort = (i: I18n, p: Listing) => (p.areaLabel ? i.lt(p.areaLabel) : i.lt(AREAS[p.area].short));
+export const areaName = (i: I18n, p: Listing) => (p.areaLabel ? i.lt(p.areaLabel) : i.lt(AREAS[p.area].name));
 
 /** Travel time — always shown as approximate. */
 export const walkLabel = (i: I18n, p: Listing) => {
+  if (p.apiId) {
+    const n = p.nearby?.find((x) => x.minutes != null) ?? p.nearby?.[0];
+    if (!n) return i.t('Distance not listed yet', 'المسافة لسه مش متسجلة');
+    return n.minutes != null ? i.t(`≈ ${n.minutes} min to ${n.name}`, `≈ ${i.num(n.minutes)} دقيقة لـ${n.name}`) : i.t(`Near ${n.name}`, `قريب من ${n.name}`);
+  }
   const u = i.lt(UNIS[p.uni]);
   return p.mode === 'walk'
     ? i.t(`≈ ${p.walk} min walk to ${u}`, `≈ ${i.num(p.walk)} دقيقة مشي لـ${u}`)
@@ -51,6 +60,6 @@ export const kindLabel = (i: I18n, k: 'viewing' | 'booking') =>
 export const PHONE_RE = /^0?1[0125]\d{8}$/;
 export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-/** Fixed "today" for the demo dataset so relative dates in sample data stay meaningful. */
-export const DEMO_TODAY = '2026-11-21';
+/** Today (YYYY-MM-DD) — minimum for date pickers and relative dates. */
+export const DEMO_TODAY = new Date().toISOString().slice(0, 10);
 export const daysAgo = (d: string) => Math.max(0, Math.round((+new Date(DEMO_TODAY) - +new Date(d)) / 864e5));

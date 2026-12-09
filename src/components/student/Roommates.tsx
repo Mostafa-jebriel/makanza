@@ -24,6 +24,8 @@ export function Roommates() {
   return (
     <>
       <PageHead title={title} sub={prop ? t(`People currently living with you at ${prop.name.en}.`, `اللي ساكنين معاك دلوقتي في ${prop.name.ar}.`) : undefined} />
+      {/* D67: no roommates backend — the list is always empty, so say so instead of "you're the only one". */}
+      <div className="notice" style={{ marginBottom: 14 }}><Icon name="info" /><span><b>{t('Not available yet.', 'مش متاح لسه.')}</b> {t('The roommates list isn’t connected yet, so other residents aren’t shown here.', 'قايمة الزمايل لسه مش متوصلة، فالساكنين التانيين مش ظاهرين هنا.')}</span></div>
       <div className="rule-note"><Icon name="lock" /><span>{t('Shown for identification only. MAKANZA never shows anyone’s rent, payments, balances, contracts or rental history to other tenants — and yours aren’t shown to them either.', 'بيظهروا للتعارف بس. مكانزا مش بتعرض إيجار أو مدفوعات أو عقود أو سجل حد لباقي السكان — وبتاعتك كمان مش بتظهر ليهم.')}</span></div>
       {list.length ? (
         <div className="rmates">
@@ -52,7 +54,7 @@ export function Roommates() {
           </article>
         </div>
       ) : (
-        <EmptyState title={t('You’re the only one here for now', 'إنت لوحدك دلوقتي')} body={t('When other students move into this accommodation, they’ll appear here.', 'لما طلبة تانيين يسكنوا معاك هيظهروا هنا.')} />
+        <EmptyState title={t('Roommates are not available yet', 'الزمايل مش متاحين لسه')} body={t('This list will show the other students in your accommodation once it is connected.', 'القايمة دي هتعرض الطلبة التانيين في سكنك لما تتوصل.')} />
       )}
     </>
   );

@@ -11,7 +11,7 @@ import { PORTAL_TODAY } from '@/lib/student/api';
 import { Icon } from '@/components/Icon';
 import { useI18n } from '@/components/providers/AppProvider';
 import { usePortal } from '@/components/portal/StudentPortal';
-import { Avatar, DemoTag, StatusPill, propImg } from '@/components/portal/ui';
+import { Avatar, StatusPill, propImg } from '@/components/portal/ui';
 import { Countdown } from './home/shared';
 import { useMessageLandlord } from './home/landlord';
 
@@ -34,7 +34,7 @@ export function Overview() {
         <Avatar initials={s.initials} size={54} photo={s.photo} />
         <div>
           <b>{lt(s.name)}</b>
-          <small><Icon name="cap" size="xs" /> {lt(UNIVERSITY[s.university])}</small>
+          <small><Icon name="cap" size="xs" /> {s.profile?.universityName || lt(UNIVERSITY[s.university])}</small>
           <small>{lt(s.faculty)} · {lt(YEARS[s.year])}</small>
         </div>
       </div>
@@ -49,7 +49,7 @@ export function Overview() {
           const [, ic, tone] = NOTIF_CAT[n.cat];
           return (
             <li key={n.id} className={n.read ? '' : 'unread'}>
-              <Link href={p(n.link || 'notifications')} onClick={() => { if (!n.read) actions.setNotifRead(n.id, true); }}>
+              <Link href={p(n.link || 'notifications')} onClick={() => { if (!n.read) actions.setNotifRead(n.id); }}>
                 <span className={`feed-ic ${tone}`}><Icon name={ic} /></span>
                 <div><b>{lt(n.title)}</b><small>{fmt.rel(n.at)}</small></div>
               </Link>
@@ -104,7 +104,9 @@ export function Overview() {
 
   const prop = api.property(a.propertyId), l = api.landlord(a.ownerId), f = api.finance(a.id), rms = api.roommates();
   const maint = api.maintenance().filter((m) => m.rentalId === a.id && ['new', 'in_progress'].includes(m.status));
-  const cur = f.current, nxt = f.next;
+  const cur = f.current;
+  // Next due/overdue payment from `GET /tenant/dashboard` (INT-09); null data = it failed to load (named by the LoadState banner).
+  const dash = db.dashboard ?? null, nextPay = dash?.payments.next ?? null;
   const tiles: [IconName, string, string][] = [
     ['home', t('View accommodation', 'سكني'), 'accommodation'],
     ['receipt', t('Payment history', 'سجل المدفوعات'), 'payments'],
@@ -132,7 +134,7 @@ export function Overview() {
               <div className="chome-ll">
                 <Avatar initials={l.initials} size={40} i={0} />
                 <div><small>{t('Landlord', 'المالك')}</small><b>{lt(l.name)}</b></div>
-                <button type="button" className="btn btn-light btn-sm" onClick={() => message(l)}><Icon name="chat" size="sm" />{t('Message', 'رسالة')}</button>
+                {a.listingId && <button type="button" className="btn btn-light btn-sm" onClick={() => message(l, a.listingId!)}><Icon name="chat" size="sm" />{t('Message', 'رسالة')}</button>}
               </div>
             )}
             <Link href={p('accommodation')} className="btn btn-primary btn-sm">{t('Open my home', 'افتح سكني')}<Icon name="arrowR" size="sm" /></Link>
@@ -144,10 +146,11 @@ export function Overview() {
       <div className="cgrid">
         <section className="cb ticket">
           <div className="tk-top">
-            <div className="cb-h"><h3>{t('Rent', 'الإيجار')}</h3><DemoTag /></div>
+            <div className="cb-h"><h3>{t('Rent', 'الإيجار')}</h3>{nextPay?.status === 'overdue' && <span className="pill tone-danger dot">{t('Overdue', 'متأخر')}</span>}</div>
             <small>{t('Next payment due', 'الدفعة الجاية')}</small>
-            <div className="tk-big num">{nxt ? money(nxt.amountDue - nxt.amountPaid) : '—'}</div>
-            <span className="tk-date"><Icon name="calendar" size="xs" /> {nxt ? fmt.fdate(nxt.dueDate, { weekday: 'short', day: 'numeric', month: 'long' }) : t('Nothing scheduled', 'مفيش مستحق')}</span>
+            <div className="tk-big num">{nextPay ? money(Number(nextPay.amount.amount)) : '—'}</div>
+            <span className="tk-date"><Icon name="calendar" size="xs" /> {!dash ? t('Not loaded', 'متحمّلش') : nextPay?.due_date ? fmt.fdate(nextPay.due_date, { weekday: 'short', day: 'numeric', month: 'long' }) : t('Nothing due', 'مفيش مستحق')}</span>
+            {!!dash && dash.payments.due + dash.payments.overdue > 1 && <small>{t(`${dash.payments.due + dash.payments.overdue} payments due in total`, `${num(dash.payments.due + dash.payments.overdue)} دفعات مستحقة في المجموع`)}</small>}
           </div>
           <div className="tk-perf" aria-hidden="true" />
           <div className="tk-bot">

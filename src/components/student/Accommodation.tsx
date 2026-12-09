@@ -12,7 +12,7 @@ import { imgSrc } from '@/lib/listing';
 import { Icon } from '@/components/Icon';
 import { useI18n } from '@/components/providers/AppProvider';
 import { usePortal } from '@/components/portal/StudentPortal';
-import { DemoTag, PageHead, StatusPill } from '@/components/portal/ui';
+import { PageHead, StatusPill } from '@/components/portal/ui';
 import { NoRentalState, RentalProgress } from './home/shared';
 import { LandlordCard } from './home/landlord';
 import { PhotoLightbox } from './home/PhotoLightbox';
@@ -121,8 +121,8 @@ export function Accommodation() {
             </div>
           </section>
           <section className="c">
-            <div className="c-h"><h2>{t('Landlord', 'المالك')}</h2><DemoTag>{t('Demo contact', 'بيانات تجريبية')}</DemoTag></div>
-            <div className="c-b"><LandlordCard l={l} /></div>
+            <div className="c-h"><h2>{t('Landlord', 'المالك')}</h2></div>
+            <div className="c-b"><LandlordCard l={l} listingId={a.listingId} /></div>
           </section>
         </div>
       </div>

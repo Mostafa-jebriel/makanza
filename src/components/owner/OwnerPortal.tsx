@@ -16,6 +16,7 @@ import { Logo } from '@/components/Logo';
 import { useApp } from '@/components/providers/AppProvider';
 import { useLangSwitch, useRoute } from '@/components/layout/Chrome';
 import { RoleGate } from '@/components/dashboard/RoleGate';
+import { LoadState } from '@/components/dashboard/LoadState';
 import { useSignOut } from '@/components/account/useSignOut';
 import { Menu, Overlay, type OverlayProps } from '@/components/portal/ui';
 import '@/styles/portal.css';
@@ -86,12 +87,12 @@ function Shell({ store, user, i18n, route, children }: { store: OwnerStore; user
   const groups: { g?: string; items: Item[] }[] = [
     { items: [['overview', '', 'grid', t('Overview', 'نظرة عامة')], ['properties', 'properties', 'building', t('My Properties', 'عقاراتي')], ['new-property', 'properties/new', 'plus', t('Add Property', 'إضافة عقار')]] },
     { g: t('Operations', 'التشغيل'), items: [
-      ['requests', 'requests', 'inbox', t('Requests', 'الطلبات'), 'requests'], ['tenants', 'tenants', 'users', t('Tenants', 'السكان')], ['rentals', 'rentals', 'doc', t('Rentals', 'الإيجارات')],
+      ['requests', 'requests', 'inbox', t('Requests', 'الطلبات'), 'requests'], ['messages', 'messages', 'chat', t('Messages', 'الرسايل')], ['tenants', 'tenants', 'users', t('Tenants', 'السكان')], ['rentals', 'rentals', 'doc', t('Rentals', 'الإيجارات')],
       ['payments', 'payments', 'wallet', t('Payments', 'المدفوعات'), 'payments'], ['maintenance', 'maintenance', 'wrench', t('Maintenance', 'الصيانة'), 'maintenance'], ['reviews', 'reviews', 'star', t('Reviews', 'التقييمات')]] },
-    { g: t('Account', 'الحساب'), items: [['notifications', 'notifications', 'bell', t('Notifications', 'الإشعارات'), 'notifications'], ['profile', 'profile', 'user', t('Profile', 'الملف الشخصي')], ['settings', 'settings', 'gear', t('Settings', 'الإعدادات')]] },
+    { g: t('Account', 'الحساب'), items: [['notifications', 'notifications', 'bell', t('Notifications', 'الإشعارات'), 'notifications'], ['support', 'support', 'help', t('Help & support', 'المساعدة والدعم')], ['profile', 'profile', 'user', t('Profile', 'الملف الشخصي')], ['settings', 'settings', 'gear', t('Settings', 'الإعدادات')]] },
   ];
   const titles: Record<string, string> = {
-    overview: t('Overview', 'نظرة عامة'), properties: t('My Properties', 'عقاراتي'), 'new-property': t('Add Property', 'إضافة عقار'), requests: t('Requests', 'الطلبات'),
+    overview: t('Overview', 'نظرة عامة'), properties: t('My Properties', 'عقاراتي'), 'new-property': t('Add Property', 'إضافة عقار'), requests: t('Requests', 'الطلبات'), messages: t('Messages', 'الرسايل'), support: t('Help & support', 'المساعدة والدعم'),
     tenants: t('Tenants & Occupancy', 'السكان والإشغال'), rentals: t('Rentals', 'الإيجارات'), payments: t('Payments', 'المدفوعات'), maintenance: t('Maintenance', 'الصيانة'),
     reviews: t('Reviews & Ratings', 'التقييمات'), notifications: t('Notifications', 'الإشعارات'), profile: t('Profile', 'الملف الشخصي'), settings: t('Settings', 'الإعدادات'),
   };
@@ -181,7 +182,7 @@ function Shell({ store, user, i18n, route, children }: { store: OwnerStore; user
               </div>
             </div>
           </header>
-          <div className="page" id="page">{children}</div>
+          <div className="page" id="page"><LoadState loading={store.loading} loaded={store.loaded} error={store.error} errorCode={store.errorCode} failures={store.failures} onRetry={() => void actions.reload()}>{children}</LoadState></div>
         </div>
         {overlay && <Overlay {...overlay} onClose={closeOverlay} />}
       </div>

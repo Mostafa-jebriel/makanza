@@ -1,6 +1,7 @@
 'use client';
 
 /* Owner profile (design B2 p-more.js ROUTES.profile + saveProfile). */
+import { updateMe } from '@/lib/api/auth';
 import Link from 'next/link';
 import { useState, type ChangeEvent } from 'react';
 import { OWNER_TYPE } from '@/lib/portal/labels';
@@ -46,7 +47,9 @@ export function OwnerProfile() {
         d.owner.address = isAr ? { ...d.owner.address, ar: f.address } : { ...d.owner.address, en: f.address };
         d.owner.avatarInitials = en.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
       });
-      toast(t('Profile saved', 'الملف اتحفظ'));
+      // Name and phone are saved with PATCH /me; email, address and owner type have no API field yet.
+      actions.remote(updateMe({ name: f.nameEn.trim(), phone: f.phone.trim() || null }))
+        .then(() => toast(t('Profile saved', 'الملف اتحفظ')), () => toast(t('Could not save the profile', 'مقدرناش نحفظ الملف'), 'alert'));
     });
   };
 
@@ -66,7 +69,7 @@ export function OwnerProfile() {
             <span className="av" aria-hidden="true" style={{ width: 104, height: 104, fontSize: 37, background: 'var(--cedar)', color: 'var(--linen)' }}>{o.avatarInitials}</span>
             <label className="icon-btn" style={{ position: 'absolute', bottom: 0, insetInlineEnd: -4, background: 'var(--saffron)', color: 'var(--ink)', borderRadius: '50%', width: 38, height: 38, cursor: 'pointer' }} title={t('Change photo', 'غيّر الصورة')}>
               <input type="file" accept="image/*" hidden aria-label={t('Change photo', 'غيّر الصورة')}
-                onChange={(e) => { if (e.target.files?.[0]) toast(t('Profile photo updated (local preview only)', 'الصورة اتغيرت (معاينة محلية)'), 'camera'); e.target.value = ''; }} />
+                onChange={(e) => { if (e.target.files?.[0]) toast(t('Not saved — profile photos can’t be uploaded yet', 'متحفظتش — رفع صورة البروفايل مش متاح لسه'), 'info'); e.target.value = ''; }} />
               <Icon name="camera" size="sm" />
             </label>
           </div>
