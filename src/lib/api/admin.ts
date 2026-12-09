@@ -277,3 +277,13 @@ export type ApiFile = {
 };
 export const adminFiles = (kind?: FileKind) => apiAll<ApiFile>('/admin/files', { per_page: 50, ...(kind ? { 'filter[kind]': kind } : {}) }, 20);
 export const deleteFile = (kind: FileKind, id: number) => api(`/admin/files/${kind}/${id}`, { method: 'DELETE' });
+
+/* ---- 7.7 settings (`settings.manage`; commission `settings.commission.manage`; security `settings.security.manage`) and alert subscriptions (`alerts.receive`) ---- */
+export type ApiSetting = { key: string; group: string; type: 'boolean' | 'integer' | 'decimal' | 'string' | 'enum' | 'array' | 'object'; value: unknown; is_set: boolean };
+export type SettingsScope = 'general' | 'commission' | 'security';
+const settingsPath = (s: SettingsScope) => (s === 'general' ? '/admin/settings' : `/admin/settings/${s}`);
+export const adminSettings = (scope: SettingsScope, group?: string) => apiData<ApiSetting[]>(settingsPath(scope), group ? { query: { group } } : undefined);
+export const saveSettings = (scope: SettingsScope, settings: Record<string, unknown>) => apiData<ApiSetting[]>(settingsPath(scope), { method: 'PUT', body: { settings } });
+export type ApiAlertSub = { key: string; label: string; enabled: boolean };
+export const alertSubscriptions = () => apiData<ApiAlertSub[]>('/admin/alert-subscriptions');
+export const saveAlertSubscriptions = (subscriptions: Record<string, boolean>) => apiData<ApiAlertSub[]>('/admin/alert-subscriptions', { method: 'PUT', body: { subscriptions } });
