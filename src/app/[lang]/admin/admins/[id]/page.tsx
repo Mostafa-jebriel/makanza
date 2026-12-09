@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { isLang, makeI18n } from '@/lib/i18n';
-import { Admins } from '@/components/admin/screens/System';
+import { LiveAdminsScreen as Admins } from '@/components/admin/system/LiveAdmins';
 
 export const dynamicParams = true;
 

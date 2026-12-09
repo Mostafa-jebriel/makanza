@@ -249,3 +249,21 @@ export const requestExport = (report: ReportKey, format: ExportFormat, q: Report
   apiData<ApiExport>('/admin/exports', { method: 'POST', body: { report, format, filters: { from: q.from, to: q.to, interval: q.interval, ...(q.filters ?? {}) } } });
 export const myExports = () => apiAll<ApiExport>('/admin/exports', { per_page: 50 }, 2);
 export const exportDownloadPath = (id: number) => `/admin/exports/${id}/download`;
+
+/* ---- 7.5 staff (`staff.manage`) and roles (`roles.manage`); anti-escalation is enforced by Laravel ---- */
+export type ApiStaff = { id: number; name: string; email: string; phone: string | null; locale: string; status: string; roles: string[]; permissions: string[]; last_login_at: string | null; created_at: string };
+export type ApiRole = { id: number; name: string; is_system: boolean; permissions: string[]; users_count: number; created_at: string | null };
+export type ApiPermission = { name: string; group: string };
+export type ApiAuditEntry = { id: number; actor_id: number | null; action: string; auditable_type: string | null; auditable_id: string | null; created_at: string };
+export const adminStaff = () => apiAll<ApiStaff>('/admin/staff', { per_page: 50 });
+export const inviteStaff = (body: { name: string; email: string; phone?: string; locale?: string; roles: string[] }) => apiData<ApiStaff>('/admin/staff', { method: 'POST', body });
+export const updateStaff = (id: number, body: { name?: string; phone?: string | null; locale?: string }) => apiData<ApiStaff>(`/admin/staff/${id}`, { method: 'PATCH', body });
+export const suspendStaff = (id: number, reason: string) => apiData<ApiStaff>(`/admin/staff/${id}/suspend`, { method: 'POST', body: { reason } });
+export const activateStaff = (id: number) => apiData<ApiStaff>(`/admin/staff/${id}/activate`, { method: 'POST' });
+export const setStaffRoles = (id: number, roles: string[]) => apiData<ApiStaff>(`/admin/staff/${id}/roles`, { method: 'PUT', body: { roles } });
+export const staffActivity = (id: number) => apiAll<ApiAuditEntry>(`/admin/staff/${id}/activity`, { per_page: 20 }, 1);
+export const adminRoles = () => apiData<ApiRole[]>('/admin/roles');
+export const adminPermissions = () => apiData<ApiPermission[]>('/admin/permissions');
+export const createRole = (name: string, permissions: string[]) => apiData<ApiRole>('/admin/roles', { method: 'POST', body: { name, permissions } });
+export const updateRole = (id: number, permissions: string[]) => apiData<ApiRole>(`/admin/roles/${id}`, { method: 'PUT', body: { permissions } });
+export const deleteRole = (id: number) => api(`/admin/roles/${id}`, { method: 'DELETE' });
