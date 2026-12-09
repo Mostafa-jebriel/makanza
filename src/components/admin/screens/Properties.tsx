@@ -20,7 +20,6 @@ import { Back, KV, MockTag, Person, Section } from '../ui';
 import { APropCell, PriceText, areaFilter, typeFilter, useExportLog } from '../props/common';
 import { rentalOfReq, useRecordDrawers } from '../props/drawers';
 import { usePropActions } from '../props/actions';
-import { LiveOwnershipQueue } from '../props/LiveOwnership';
 
 const G8 = { ['--gap' as string]: '8px' };
 const G20 = { ['--gap' as string]: '20px' };
@@ -54,7 +53,6 @@ function PropertiesInner() {
   return (
     <>
       <PageHead title={t('Properties', 'العقارات')} sub={t('Review, approve and monitor every listing. Hierarchy: Property → Rooms → Beds.', 'راجع ووافق وتابع كل إعلان. الترتيب: عقار ← أوض ← سراير.')} actions={<MockTag />} />
-      <LiveOwnershipQueue />
       <div className="stats">
         <StatCard icon="building" tone="t-cedar" value={num(P.length)} label={t('All properties', 'كل العقارات')} />
         <StatCard icon="clock" tone="t-saff" value={num(P.filter((x) => x.status === 'pending').length)} label={t('Pending approval', 'مستنية موافقة')} href={p('properties?tab=pending')} />

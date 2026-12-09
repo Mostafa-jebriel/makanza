@@ -150,3 +150,22 @@ export const decideVerification = (id: number, action: 'approve' | 'reject' | 'r
 export const verificationDocumentPath = (id: number, documentId: number) => `/admin/verification-requests/${id}/documents/${documentId}`;
 export const verificationQueue = (type: VerificationType, status: VerificationStatus = 'pending') =>
   apiAll<ApiVerificationRequest>('/admin/verification-requests', { per_page: 50, 'filter[type]': type, 'filter[status]': status }, 4);
+
+/* ---- 7.3 admin properties (`properties.view_all`; approve/reject/revoke `properties.approve`; feature `properties.feature`) ---- */
+export interface ApiAdminProperty {
+  id: number; title: string; description: string | null;
+  property_type: { id: number; key?: string; name?: string }; location: { id: number; name?: string; slug?: string };
+  address_line: string | null; status: 'active' | 'archived';
+  approval_status: 'pending' | 'approved' | 'rejected'; approval_reviewed_at: string | null; approval_rejection_reason: string | null;
+  is_featured: boolean; featured_at: string | null; display_status: string | null;
+  landlord?: { id: number; name: string }; units_count?: number;
+  amenities?: { id: number; key: string; name: string }[];
+  images?: { id: number; url: string; is_cover: boolean; sort_order: number; alt_text?: string | null }[];
+  units?: { id: number; name: string; bedrooms: number; bathrooms: number; rental_mode: string; status: string }[];
+  created_at: string | null;
+}
+export const adminProperties = () => apiAll<ApiAdminProperty>('/admin/properties', { per_page: 50 }, 10);
+export const adminProperty = (id: number) => apiData<ApiAdminProperty>(`/admin/properties/${id}`);
+export const propertyApproval = (id: number, action: 'approve' | 'reject' | 'revoke', reason?: string) =>
+  apiData<ApiAdminProperty>(`/admin/properties/${id}/${action}`, { method: 'POST', body: reason ? { reason } : {} });
+export const propertyFeature = (id: number, on: boolean) => apiData<ApiAdminProperty>(`/admin/properties/${id}/${on ? 'feature' : 'unfeature'}`, { method: 'POST' });

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { isLang, makeI18n } from '@/lib/i18n';
-import { AdminPropertyDetail } from '@/components/admin/screens/Properties';
+import { LivePropertiesScreen } from '@/components/admin/props/LiveProperties';
 
 export const dynamicParams = true;
 
@@ -14,5 +14,6 @@ export async function generateMetadata({ params }: { params: Promise<{ lang: str
 export default async function Page({ params }: { params: Promise<{ lang: string; id: string }> }) {
   const { lang, id } = await params;
   if (!isLang(lang)) notFound();
-  return <AdminPropertyDetail id={decodeURIComponent(id)} />;
+  // 7.3: the live list opens the property drawer; a non-numeric (old mock) id just shows the list.
+  return <LivePropertiesScreen openId={Number(decodeURIComponent(id)) || undefined} />;
 }
