@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { isLang, makeI18n } from '@/lib/i18n';
-import { Owners } from '@/components/admin/screens/People';
+import { LiveOwners as Owners } from '@/components/admin/people/LivePeople';
 
 export async function generateMetadata({ params }: { params: Promise<{ lang: string }> }): Promise<Metadata> {
   const { lang } = await params;

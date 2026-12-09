@@ -34,3 +34,7 @@ export const SUP_TYPE: Record<string, LText> = { ticket:L('Ticket','تذكرة')
 export const ABUSE_ST: Record<string, StatusDef> = { open:S('Open','جديد','warning'), reviewing:S('Reviewing','قيد المراجعة','info'), resolved:S('Resolved','اتحلّ','success'), dismissed:S('Dismissed','مرفوض','muted') };
 export const ABUSE_TARGET: Record<string, LText> = { listing:L('Listing','إعلان'), property:L('Property','عقار'), review:L('Review','تقييم'), user:L('User','مستخدم') };
 export const ABUSE_REASON: Record<string, LText> = { spam:L('Spam','سبام'), fraud:L('Fraud','نصب'), inaccurate:L('Inaccurate information','معلومات غلط'), inappropriate:L('Inappropriate content','محتوى غير لائق'), other:L('Other','أخرى') };
+
+/* 7.2-A live user management (API values). */
+export const USER_API_ST: Record<string, StatusDef> = { active:S('Active','نشط','success'), pending:S('Pending','مستني','warning'), suspended:S('Suspended','موقوف','danger'), deactivated:S('Deactivated','متعطّل','muted'), blocked:S('Blocked','محظور','danger') };
+export const VERIFY_API_ST: Record<string, StatusDef> = { unverified:S('Not verified','مش موثّق','muted'), pending:S('Awaiting verification','مستني توثيق','warning'), verified:S('Verified','موثّق','success'), rejected:S('Rejected','مرفوض','danger') };

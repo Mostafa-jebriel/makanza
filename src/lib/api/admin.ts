@@ -87,3 +87,24 @@ export interface ApiGrowth {
 export const adminDashboard = () => apiData<ApiAdminDashboard>('/admin/dashboard');
 export const adminGrowth = (interval: GrowthInterval, from?: string, to?: string) =>
   apiData<ApiGrowth>('/admin/dashboard/growth', { query: { interval, ...(from ? { 'filter[from]': from } : {}), ...(to ? { 'filter[to]': to } : {}) } });
+
+/* ---- 7.2-A users (`/admin/users`: students and owners only; staff are 404) ----
+   GET list/detail `users.view`; suspend{reason}/activate `users.manage`; block{reason}/unblock `users.block`.
+   `phone`, `student_number`, `contact_phone` are present only with `users.view_sensitive`. */
+export type ApiUserStatus = 'active' | 'pending' | 'suspended' | 'deactivated' | 'blocked';
+export interface ApiAdminUser {
+  id: number; name: string; email: string; role: 'tenant' | 'landlord'; status: ApiUserStatus;
+  email_verified: boolean; locale: string; phone?: string | null; created_at: string | null;
+  student_profile?: {
+    university: { id: number; name: string } | null; faculty: { id: number; name: string } | null;
+    year_of_study: number | null; student_number?: string | null; verification_status: string; verified_at: string | null;
+  };
+  landlord_profile?: { display_name: string | null; contact_email: string | null; contact_phone?: string | null; verification_status: string };
+  status_history?: { from: string | null; to: string; note: string | null; actor: { id: number; name: string } | null; at: string | null }[];
+}
+export const adminUsers = (role?: 'tenant' | 'landlord') => apiAll<ApiAdminUser>('/admin/users', { per_page: 50, ...(role ? { 'filter[role]': role } : {}) });
+export const adminUser = (id: number) => apiData<ApiAdminUser>(`/admin/users/${id}`);
+export const suspendUser = (id: number, reason: string) => apiData<ApiAdminUser>(`/admin/users/${id}/suspend`, { method: 'POST', body: { reason } });
+export const activateUser = (id: number) => apiData<ApiAdminUser>(`/admin/users/${id}/activate`, { method: 'POST' });
+export const blockUser = (id: number, reason: string) => apiData<ApiAdminUser>(`/admin/users/${id}/block`, { method: 'POST', body: { reason } });
+export const unblockUser = (id: number) => apiData<ApiAdminUser>(`/admin/users/${id}/unblock`, { method: 'POST' });

@@ -1,0 +1,189 @@
+'use client';
+
+/* Users · Owners · Students — live (roadmap 7.2-A, Stage D). API:
+   GET /admin/users (students and owners only; staff accounts live in Admins & Roles, 7.5),
+   GET /admin/users/{id} (adds status history), POST …/suspend {reason} · /activate (`users.manage`),
+   POST …/block {reason} · /unblock (`users.block`). Phone and student number come back only with
+   `users.view_sensitive`. Listings, rentals, ratings and commissions per person have no API yet (7.3),
+   so the design's extra columns and detail tabs are not shown here. */
+import { Suspense, useCallback, useState, type ReactNode } from 'react';
+import {
+  activateUser, adminUser, adminUsers, blockUser, suspendUser, unblockUser, type ApiAdminUser,
+} from '@/lib/api/admin';
+import { USER_API_ST, VERIFY_API_ST } from '@/lib/admin/labels';
+import { Icon } from '@/components/Icon';
+import { Overlay, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
+import { useI18n } from '@/components/providers/AppProvider';
+import { useAdmin } from '../AdminPortal';
+import { DataTable } from '../DataTable';
+import { KV } from '../ui';
+import { useOpenParam, useOpsQuery } from '../ops/shared';
+import { LiveState, TextPrompt, apiErrText, day, useLive, useStaff } from '../ops/live';
+
+type Role = 'tenant' | 'landlord';
+type Prompt = { kind: 'suspend' | 'block'; id: number } | null;
+
+const verifyOf = (u: ApiAdminUser) => u.student_profile?.verification_status ?? u.landlord_profile?.verification_status ?? null;
+
+export function LiveUsers() { return <Suspense fallback={null}><LivePeople /></Suspense>; }
+export function LiveOwners() { return <Suspense fallback={null}><LivePeople role="landlord" /></Suspense>; }
+export function LiveStudents() { return <Suspense fallback={null}><LivePeople role="tenant" /></Suspense>; }
+
+function LivePeople({ role }: { role?: Role }) {
+  const { t, lt, num } = useI18n();
+  const { fmt } = useAdmin();
+  const q = useOpsQuery();
+  const load = useCallback(() => adminUsers(role), [role]);
+  const live = useLive<ApiAdminUser>(load);
+  const [openId, setOpenId] = useState<number | null>(null);
+  useOpenParam(q.open, (id) => setOpenId(Number(id) || null));
+  const R = live.rows;
+  const n = (f: (u: ApiAdminUser) => boolean) => num(R.filter(f).length);
+
+  const title = role === 'landlord' ? t('Owners', 'الملاك') : role === 'tenant' ? t('Students', 'الطلاب') : t('Users', 'المستخدمين');
+  const sub = role === 'landlord'
+    ? t('Owner accounts, verification and account status.', 'حسابات الملاك والتوثيق وحالة الحساب.')
+    : role === 'tenant'
+      ? t('Student accounts, universities and account status. Personal details are shown only to staff allowed to see them.', 'حسابات الطلاب والجامعات وحالة الحساب. البيانات الشخصية بتظهر بس للموظفين المسموح لهم.')
+      : t('Student and owner accounts. Staff accounts are managed in Admins & roles.', 'حسابات الطلاب والملاك. حسابات الموظفين بتتدار من الأدمنز والصلاحيات.');
+
+  return (
+    <>
+      <PageHead title={title} sub={sub} />
+      <LiveState live={live}>
+        <div className="stats">
+          <StatCard icon={role === 'landlord' ? 'key' : role === 'tenant' ? 'cap' : 'users'} tone="t-cedar" value={num(R.length)} label={t('All accounts', 'كل الحسابات')} />
+          <StatCard icon="check" tone="t-succ" value={n((u) => u.status === 'active')} label={t('Active', 'نشط')} />
+          <StatCard icon="clock" tone="t-saff" value={n((u) => verifyOf(u) === 'pending')} label={t('Awaiting verification', 'مستنيين توثيق')} />
+          <StatCard icon="ban" tone="t-terra" value={n((u) => u.status === 'suspended' || u.status === 'blocked' || u.status === 'deactivated')} label={t('Suspended / blocked', 'موقوفين / محظورين')} />
+        </div>
+        <DataTable<ApiAdminUser>
+          id={`live-${role ?? 'users'}`} rows={R} rowKey={(u) => String(u.id)} exportName={role === 'landlord' ? 'owners' : role === 'tenant' ? 'students' : 'users'} tab={q.tab}
+          placeholder={t('Search name, email or ID…', 'دوّر بالاسم أو الإيميل أو الكود…')}
+          search={(u) => `${u.id} ${u.name} ${u.email} ${u.student_profile?.university?.name ?? ''}`}
+          tabs={[
+            { value: 'all', label: t('All', 'الكل'), test: () => true },
+            ...(role ? [] : [
+              { value: 'tenant', label: t('Students', 'طلاب'), test: (u: ApiAdminUser) => u.role === 'tenant' },
+              { value: 'landlord', label: t('Owners', 'ملاك'), test: (u: ApiAdminUser) => u.role === 'landlord' },
+            ]),
+            ...Object.entries(USER_API_ST).map(([k, v]) => ({ value: k, label: lt(v.label), test: (u: ApiAdminUser) => u.status === k })),
+          ]}
+          filters={[{ key: 'verify', label: t('Any verification', 'أي توثيق'), options: Object.entries(VERIFY_API_ST).map(([k, v]) => [k, lt(v.label)] as [string, string]), test: (u, v) => verifyOf(u) === v }]}
+          dateFilter={{ label: t('Registered', 'اتسجّل'), get: (u) => day(u.created_at) }}
+          columns={[
+            { key: 'name', header: t('Name', 'الاسم'), render: (u) => <span><b>{u.name}</b><small className="muted-s" style={{ display: 'block' }}>{u.email}</small></span>, sortValue: (u) => u.name, csv: (u) => u.name },
+            ...(role ? [] : [{ key: 'role', header: t('Type', 'النوع'), render: (u: ApiAdminUser) => (u.role === 'landlord' ? t('Owner', 'مالك') : t('Student', 'طالب')), sortValue: (u: ApiAdminUser) => u.role }]),
+            ...(role === 'landlord' ? [] : [{ key: 'uni', header: t('University', 'الجامعة'), render: (u: ApiAdminUser) => u.student_profile?.university?.name ?? <span className="muted-s">—</span>, sortValue: (u: ApiAdminUser) => u.student_profile?.university?.name ?? '', csv: (u: ApiAdminUser) => u.student_profile?.university?.name ?? '' }]),
+            { key: 'verify', header: t('Verification', 'التوثيق'), render: (u) => (verifyOf(u) ? <StatusPill map={VERIFY_API_ST} k={verifyOf(u)!} /> : <span className="muted-s">—</span>), sortValue: (u) => verifyOf(u) ?? '', csv: (u) => verifyOf(u) ?? '' },
+            { key: 'status', header: t('Account', 'الحساب'), render: (u) => <StatusPill map={USER_API_ST} k={u.status} />, sortValue: (u) => u.status, csv: (u) => u.status },
+            { key: 'reg', header: t('Registered', 'اتسجّل'), render: (u) => (u.created_at ? fmt.fdate(day(u.created_at)) : '—'), sortValue: (u) => u.created_at ?? '', csv: (u) => u.created_at ?? '' },
+            { key: 'id', header: 'ID', render: (u) => <code>{u.id}</code>, sortValue: (u) => u.id, csv: (u) => u.id },
+          ]}
+          onRowClick={(u) => setOpenId(u.id)}
+        />
+      </LiveState>
+      {openId != null && <UserDrawer id={openId} onClose={() => setOpenId(null)} onChanged={live.replace} />}
+    </>
+  );
+}
+
+function UserDrawer({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: (u: ApiAdminUser) => void }) {
+  const { t, lt } = useI18n();
+  const { fmt, toastMsg, confirm } = useAdmin();
+  const { has } = useStaff();
+  const load = useCallback(async () => [await adminUser(id)], [id]);
+  const live = useLive<ApiAdminUser>(load);
+  const [prompt, setPrompt] = useState<Prompt>(null);
+  const [busy, setBusy] = useState(false);
+  const u = live.rows[0];
+  const keep = (x: ApiAdminUser) => { live.replace(x); onChanged(x); };
+  const canManage = has('users.manage'), canBlock = has('users.block');
+
+  const run = (call: () => Promise<ApiAdminUser>, ok: string, fail: string) => async () => {
+    setBusy(true);
+    try { keep(await call()); toastMsg(ok); }
+    catch (e) { toastMsg(apiErrText(e, fail), 'alert'); }
+    finally { setBusy(false); }
+  };
+  const activate = () => confirm({
+    title: t('Activate this account?', 'تفعّل الحساب ده؟'),
+    body: t('The person can sign in and use MAKANZA again. This is recorded in the audit log.', 'الشخص هيقدر يدخل ويستخدم مكانزا تاني. ده بيتسجّل في سجل النشاط.'),
+    label: t('Activate', 'فعّل'),
+    onOk: run(() => activateUser(id), t('Account activated', 'الحساب اتفعّل'), t('Could not activate the account', 'معرفناش نفعّل الحساب')),
+  });
+  const unblock = () => confirm({
+    title: t('Remove the block?', 'تشيل الحظر؟'),
+    body: t('The account becomes suspended, not active: activate it afterwards if the person should sign in again.', 'الحساب هيبقى موقوف مش نشط: فعّله بعد كده لو الشخص المفروض يدخل تاني.'),
+    label: t('Unblock', 'شيل الحظر'),
+    onOk: run(() => unblockUser(id), t('Block removed — account is suspended', 'الحظر اتشال — الحساب موقوف'), t('Could not remove the block', 'معرفناش نشيل الحظر')),
+  });
+
+  const sp = u?.student_profile, lp = u?.landlord_profile;
+  const hidden = <span className="muted-s">{t('Hidden for your role', 'مخفي لدورك')}</span>;
+  const st = u?.status;
+  return (
+    <>
+      {prompt == null && (
+        <Overlay kind="drawer" onClose={onClose} title={u ? u.name : `#${id}`}
+          body={<LiveState live={live}>{u && <>
+            <div className="dw-sec"><StatusPill map={USER_API_ST} k={u.status} /> {verifyOf(u) && <StatusPill map={VERIFY_API_ST} k={verifyOf(u)!} />}</div>
+            <KV rows={[
+              [t('Type', 'النوع'), u.role === 'landlord' ? t('Owner', 'مالك') : t('Student', 'طالب')],
+              [t('Email', 'الإيميل'), <>{u.email} {u.email_verified ? <small className="muted-s">· {t('verified', 'متأكد')}</small> : <small className="muted-s">· {t('not verified', 'مش متأكد')}</small>}</>],
+              [t('Phone', 'التليفون'), 'phone' in u ? (u.phone || '—') : hidden],
+              [t('Language', 'اللغة'), u.locale === 'ar' ? 'العربية' : 'English'],
+              [t('Registered', 'اتسجّل'), u.created_at ? fmt.fdate(day(u.created_at)) : '—'],
+              ...(sp ? [
+                [t('University', 'الجامعة'), sp.university?.name ?? '—'],
+                [t('Faculty', 'الكلية'), sp.faculty?.name ?? '—'],
+                [t('Year', 'السنة'), sp.year_of_study ?? '—'],
+                [t('Student number', 'الرقم الجامعي'), 'student_number' in sp ? (sp.student_number || '—') : hidden],
+              ] as [string, ReactNode][] : []),
+              ...(lp ? [
+                [t('Display name', 'الاسم الظاهر'), lp.display_name || '—'],
+                [t('Contact email', 'إيميل التواصل'), lp.contact_email || '—'],
+                [t('Contact phone', 'تليفون التواصل'), 'contact_phone' in lp ? (lp.contact_phone || '—') : hidden],
+              ] as [string, ReactNode][] : []),
+            ]} />
+            <h4 style={{ margin: '20px 0 8px' }}>{t('Account history', 'سجل الحساب')}</h4>
+            {u.status_history?.length ? (
+              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 12 }}>
+                {u.status_history.map((h, k) => (
+                  <li key={k}>
+                    <b>{h.from ? `${lt(USER_API_ST[h.from]?.label) || h.from} → ` : ''}{lt(USER_API_ST[h.to]?.label) || h.to}</b>
+                    <small className="muted-s" style={{ display: 'block' }}>{[h.actor?.name, h.at && fmt.fdate(day(h.at))].filter(Boolean).join(' · ')}</small>
+                    {h.note && <p className="muted-s">“{h.note}”</p>}
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="muted-s">{t('No status changes yet.', 'مفيش تغييرات في الحالة لسه.')}</p>}
+            {!canManage && !canBlock && <p className="muted-s">{t('Your role can view accounts but not change their status.', 'دورك يقدر يشوف الحسابات بس مايقدرش يغيّر حالتها.')}</p>}
+          </>}</LiveState>}
+          foot={u && (canManage || canBlock) ? <>
+            {canBlock && st !== 'blocked' && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setPrompt({ kind: 'block', id })}><Icon name="ban" size="sm" />{t('Block', 'احظر')}</button>}
+            {canBlock && st === 'blocked' && <button type="button" className="btn btn-outline" disabled={busy} onClick={unblock}>{t('Unblock', 'شيل الحظر')}</button>}
+            {canManage && (st === 'active' || st === 'pending') && <button type="button" className="btn btn-outline" disabled={busy} onClick={() => setPrompt({ kind: 'suspend', id })}>{t('Suspend', 'أوقف')}</button>}
+            {canManage && (st === 'suspended' || st === 'deactivated' || st === 'pending') && <button type="button" className="btn btn-primary" disabled={busy} onClick={activate}><Icon name="check" size="sm" />{t('Activate', 'فعّل')}</button>}
+          </> : undefined}
+        />
+      )}
+      {prompt && (
+        <TextPrompt
+          title={prompt.kind === 'block' ? t('Block this account?', 'تحظر الحساب ده؟') : t('Suspend this account?', 'توقف الحساب ده؟')}
+          body={prompt.kind === 'block'
+            ? t('The person is signed out everywhere and cannot sign in. Blocking is for serious abuse. The reason is saved in the account history and audit log.', 'الشخص هيخرج من كل الأجهزة ومش هيقدر يدخل. الحظر للإساءة الكبيرة. السبب بيتسجّل في سجل الحساب وسجل النشاط.')
+            : t('The person is signed out everywhere until the account is activated again. The reason is saved in the account history and audit log.', 'الشخص هيخرج من كل الأجهزة لحد ما الحساب يتفعّل تاني. السبب بيتسجّل في سجل الحساب وسجل النشاط.')}
+          label={t('Reason', 'السبب')} required max={1000} okLabel={prompt.kind === 'block' ? t('Block', 'احظر') : t('Suspend', 'أوقف')} danger
+          onClose={() => setPrompt(null)}
+          onSubmit={async (reason) => {
+            try {
+              keep(await (prompt.kind === 'block' ? blockUser(prompt.id, reason) : suspendUser(prompt.id, reason)));
+              toastMsg(prompt.kind === 'block' ? t('Account blocked', 'الحساب اتحظر') : t('Account suspended', 'الحساب اتوقف'));
+              return null;
+            } catch (e) { return apiErrText(e, t('Could not change the account status', 'معرفناش نغيّر حالة الحساب')); }
+          }} />
+      )}
+    </>
+  );
+}
