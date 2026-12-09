@@ -217,3 +217,18 @@ export const processRefund = (id: number, reference: string | null) => apiData<A
 
 /* ---- 7.3-D admin viewing appointments, read only (D81; `bookings.view_all|requests.view_all`) ---- */
 export const adminAppointments = () => apiAll<ApiAppointment>('/admin/appointments', { per_page: 50 }, 10);
+
+/* ---- 7.3-E broadcasts (`notifications.view`; send/cancel `notifications.send`) ---- */
+export interface ApiBroadcast {
+  id: number; title: string; body: string; template_id: number | null;
+  audience: { roles?: string[]; user_ids?: number[]; university_id?: number; status?: string } | null; channels: string[];
+  status: 'draft' | 'scheduled' | 'queued' | 'sending' | 'sent' | 'failed' | 'cancelled' | string;
+  scheduled_at: string | null; started_at: string | null; finished_at: string | null; recipients_count: number | null;
+  error: string | null; created_by: number | null; created_at: string;
+}
+export interface ApiDelivery { id: number; user_id: number; channel: string; status: 'queued' | 'sent' | 'failed' | 'skipped' | string; error: string | null; notification_id: string | null; sent_at: string | null }
+export const adminBroadcasts = () => apiAll<ApiBroadcast>('/admin/notifications/broadcasts', { per_page: 50 }, 10);
+export const broadcastDeliveries = (id: number) => apiAll<ApiDelivery>(`/admin/notifications/broadcasts/${id}/deliveries`, { per_page: 50 }, 20);
+export const sendBroadcast = (body: { title: string; body: string; audience: { roles?: string[]; user_ids?: number[] }; channels: string[]; scheduled_at?: string }) =>
+  apiData<ApiBroadcast>('/admin/notifications/broadcasts', { method: 'POST', body });
+export const cancelBroadcast = (id: number) => apiData<ApiBroadcast>(`/admin/notifications/broadcasts/${id}/cancel`, { method: 'POST' });

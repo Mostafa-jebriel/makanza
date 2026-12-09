@@ -1,189 +1,231 @@
 'use client';
 
-/* Notifications center — broadcasts list + composer (design ROUTES.notifications, composeBody(),
-   ACT.compose / ncAud / ncCh / ncPick / ncUnsel / ncSend / bcOpen / bcCancel). Demo-only sending. */
-import { useEffect, useState } from 'react';
-import { sum, uid } from '@/lib/admin/api';
-import { AUD, BC_ST, CHANNEL, USER_TYPE } from '@/lib/admin/labels';
-import type { AdminDB, Audience, Broadcast, Channel } from '@/lib/admin/types';
-import { L } from '@/lib/i18n';
+/* Notifications center — live (roadmap 7.3-E, matrix 6.19). API:
+   GET /admin/notifications/broadcasts[/{id}], …/{id}/deliveries (`notifications.view`);
+   POST /admin/notifications/broadcasts {title, body, audience{roles|user_ids|status}, channels[database|email|push], scheduled_at?}
+   and …/{id}/cancel (`notifications.send`; only draft/scheduled/queued can be cancelled).
+   The backend has one title (not English + Arabic), no audience preview count and no read rate, so those design
+   parts are not shown. Delivery uses the configured mail/push drivers (Q11/Q28: `log` until providers are chosen). */
+import { useCallback, useMemo, useState } from 'react';
+import {
+  adminUsers, broadcastDeliveries, adminBroadcasts, cancelBroadcast, sendBroadcast,
+  type ApiAdminUser, type ApiBroadcast, type ApiDelivery,
+} from '@/lib/api/admin';
+import { BCAST_API_ST, DELIVERY_API_ST } from '@/lib/admin/labels';
 import { Icon } from '@/components/Icon';
-import { Avatar, Field, Overlay, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
+import { Field, Overlay, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
 import { useI18n } from '@/components/providers/AppProvider';
 import { useAdmin } from '../AdminPortal';
 import { DataTable } from '../DataTable';
 import { KV } from '../ui';
+import { LiveState, apiErrText, day, useLive, useStaff } from './live';
 import { useOpenParam, useOpsQuery } from './shared';
 
-const audCount = (db: AdminDB, a: Audience, sel: string[]) => {
-  const s = db.students.filter((x) => x.status === 'active').length, o = db.owners.filter((x) => x.status === 'verified').length;
-  return a === 'students' ? s : a === 'owners' ? o : a === 'all' ? s + o : sel.length;
-};
+type Aud = 'all' | 'tenant' | 'landlord' | 'selected';
+type Ch = 'database' | 'email' | 'push';
 
-type Errs = Partial<Record<'titleEn' | 'titleAr' | 'body' | 'sel', string>>;
+function useLabels() {
+  const { t } = useI18n();
+  const aud: Record<Aud, string> = { all: t('Students & owners', 'الطلاب والملاك'), tenant: t('Students', 'الطلاب'), landlord: t('Owners', 'الملاك'), selected: t('Picked users', 'مستخدمين مختارين') };
+  const ch: Record<Ch, string> = { database: t('In-app', 'داخل التطبيق'), email: t('Email', 'إيميل'), push: t('Push', 'إشعار موبايل') };
+  const audOf = (b: ApiBroadcast) => {
+    const a = b.audience ?? {};
+    if (a.user_ids?.length) return `${aud.selected} (${a.user_ids.length})`;
+    const r = a.roles ?? [];
+    return r.length === 1 ? aud[r[0] as Aud] ?? r[0] : aud.all;
+  };
+  return { aud, ch, audOf };
+}
 
-function Composer({ onClose }: { onClose: () => void }) {
-  const { t, lt, num } = useI18n();
-  const { db, api, actions, confirm, toastMsg } = useAdmin();
-  const [aud, setAud] = useState<Audience>('all');
-  const [ch, setCh] = useState<Channel>('in_app');
-  const [sel, setSel] = useState<string[]>([]);
+function Composer({ onClose, onSent }: { onClose: () => void; onSent: () => void }) {
+  const { t, num } = useI18n();
+  const { toastMsg, confirm } = useAdmin();
+  const { has } = useStaff();
+  const L = useLabels();
+  const [aud, setAud] = useState<Aud>('all');
+  const [chs, setChs] = useState<Ch[]>(['database']);
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [when, setWhen] = useState('');
+  const [sel, setSel] = useState<ApiAdminUser[]>([]);
   const [search, setSearch] = useState('');
-  const [f, setF] = useState({ titleEn: '', titleAr: '', body: '', when: 'now' as 'now' | 'later' });
-  const [er, setEr] = useState<Errs>({});
-  const set = (k: keyof typeof f, v: string) => { setF((x) => ({ ...x, [k]: v })); if (er[k as keyof Errs]) setEr((e) => ({ ...e, [k]: undefined })); };
-  const n = audCount(db, aud, sel);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const canPick = has('users.view');
+  const loadUsers = useCallback(() => (aud === 'selected' && canPick ? adminUsers() : Promise.resolve([] as ApiAdminUser[])), [aud, canPick]);
+  const users = useLive<ApiAdminUser>(loadUsers);
+  const hits = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return [];
+    return users.rows.filter((u) => !sel.some((s) => s.id === u.id) && `${u.name} ${u.email}`.toLowerCase().includes(q)).slice(0, 8);
+  }, [search, users.rows, sel]);
 
-  const ql = search.trim().toLowerCase();
-  const hits = ql.length < 2 ? [] : [...db.students, ...db.owners]
-    .filter((u) => !sel.includes(u.id) && (u.name.en.toLowerCase().includes(ql) || u.name.ar.includes(search.trim()) || u.id.includes(ql))).slice(0, 6);
-
-  const send = () => {
-    const e: Errs = {};
-    if (f.titleEn.trim().length < 4) e.titleEn = t('Add an English title.', 'اكتب عنوان إنجليزي.');
-    if (f.titleAr.trim().length < 4) e.titleAr = t('Add an Arabic title.', 'اكتب عنوان عربي.');
-    if (f.body.trim().length < 10) e.body = t('Write at least 10 characters.', 'اكتب ١٠ حروف على الأقل.');
-    if (aud === 'selected' && !sel.length) e.sel = t('Pick at least one user.', 'اختار مستخدم واحد على الأقل.');
-    setEr(e);
-    if (Object.keys(e).length) return;
-    const now = f.when === 'now', d = { ...f }, a = aud, c = ch;
-    onClose();
+  const submit = () => {
+    if (!title.trim()) return setErr(t('Add a title.', 'اكتب عنوان.'));
+    if (body.trim().length < 10) return setErr(t('Write at least 10 characters.', 'اكتب ١٠ حروف على الأقل.'));
+    if (!chs.length) return setErr(t('Pick at least one channel.', 'اختار قناة واحدة على الأقل.'));
+    if (aud === 'selected' && !sel.length) return setErr(t('Pick at least one user.', 'اختار مستخدم واحد على الأقل.'));
+    if (when && new Date(when).getTime() <= Date.now()) return setErr(t('The scheduled time must be in the future.', 'ميعاد الإرسال لازم يكون في المستقبل.'));
+    setErr(null);
+    const audience = aud === 'selected' ? { user_ids: sel.map((u) => u.id) } : aud === 'all' ? { roles: ['tenant', 'landlord'] } : { roles: [aud] };
     confirm({
-      title: now ? t('Send this notification?', 'تبعت الإشعار ده؟') : t('Schedule this notification?', 'تجدول الإشعار ده؟'),
-      body: t(`It will be recorded for ${n} user(s) via ${lt(CHANNEL[c])}. Demo: nothing is actually delivered.`, `هيتسجّل لـ ${num(n)} مستخدم عن طريق ${lt(CHANNEL[c])}. تجريبي: مفيش حاجة هتوصل فعلاً.`),
-      label: now ? t('Send', 'ابعت') : t('Schedule', 'جدول'),
-      onOk: () => {
-        actions.mutate((db2, { log }) => {
-          db2.broadcasts.unshift({ id: uid('bc'), title: L(d.titleEn.trim(), d.titleAr.trim()), body: L(d.body, d.body), audience: a, channel: c, at: now ? '2026-11-28T11:30:00' : '2026-11-29T10:00:00', by: db2.admins[0].id, status: now ? 'sent' : 'scheduled', recipients: n, readRate: now ? 0 : null });
-          log('send_broadcast', L('Sent notification', 'بعت إشعار'), d.titleEn.trim().slice(0, 30));
-        });
-        toastMsg(now ? t(`Recorded as sent to ${n} users (demo)`, `اتسجّل إنه اتبعت لـ ${num(n)} مستخدم (تجريبي)`) : t('Scheduled for tomorrow 10:00', 'اتجدول بكرة ١٠ الصبح'), 'send');
+      title: when ? t('Schedule this notification?', 'تجدول الإشعار ده؟') : t('Send this notification?', 'تبعت الإشعار ده؟'),
+      body: t(`To: ${L.aud[aud]}${aud === 'selected' ? ` (${num(sel.length)})` : ''} · ${chs.map((c) => L.ch[c]).join(' + ')}`, `لـ: ${L.aud[aud]}${aud === 'selected' ? ` (${num(sel.length)})` : ''} · ${chs.map((c) => L.ch[c]).join(' + ')}`),
+      label: when ? t('Schedule', 'جدول') : t('Send', 'ابعت'),
+      onOk: async () => {
+        setBusy(true);
+        try {
+          await sendBroadcast({ title: title.trim(), body: body.trim(), audience, channels: chs, ...(when ? { scheduled_at: new Date(when).toISOString() } : {}) });
+          toastMsg(when ? t('Notification scheduled', 'الإشعار اتجدول') : t('Notification queued for sending', 'الإشعار في طابور الإرسال'));
+          onSent(); onClose();
+        } catch (e) { setErr(apiErrText(e, t('Could not send the notification', 'معرفناش نبعت الإشعار'))); }
+        finally { setBusy(false); }
       },
     });
   };
 
   return (
-    <Overlay kind="modal" size="lg" onClose={onClose} title={t('Compose notification', 'اكتب إشعار')} sub={t('Demo — no delivery service is connected.', 'تجريبي — مفيش خدمة توصيل متوصلة.')}
+    <Overlay kind="modal" size="lg" onClose={onClose} title={t('Compose notification', 'اكتب إشعار')}
+      sub={t('Email and push go through the configured providers; until they are set up they are only logged.', 'الإيميل وإشعارات الموبايل بتعدّي على المزوّدين المتظبطين؛ ولحد ما يتظبطوا بتتسجّل بس.')}
       body={
-        <form id="ncForm" noValidate onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <form id="ncForm" noValidate onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <div className="field"><span className="label" id="ncAudL">{t('Audience', 'الجمهور')}</span>
             <div className="seg2 wide" role="group" aria-labelledby="ncAudL">
-              {(Object.entries(AUD) as [Audience, typeof AUD[Audience]][]).map(([k, v]) => <button key={k} type="button" className={aud === k ? 'is-on' : ''} aria-pressed={aud === k} onClick={() => { setAud(k); setEr((e) => ({ ...e, sel: undefined })); }}>{lt(v)}</button>)}
+              {(Object.keys(L.aud) as Aud[]).filter((k) => k !== 'selected' || canPick).map((k) => <button key={k} type="button" className={aud === k ? 'is-on' : ''} aria-pressed={aud === k} onClick={() => setAud(k)}>{L.aud[k]}</button>)}
             </div>
-            <span className="hint" aria-live="polite">{t('Will reach', 'هيوصل لـ')} <b className="num">{num(n)}</b> {t('users', 'مستخدم')}</span>
+            <span className="hint">{t('Only active accounts receive broadcasts.', 'الحسابات النشطة بس هي اللي بيوصلها الإشعار.')}</span>
           </div>
           {aud === 'selected' && (
-            <Field label={t('Pick users', 'اختار المستخدمين')} htmlFor="ncSearch" error={er.sel}>
-              <input className="input" id="ncSearch" placeholder={t('Type a name…', 'اكتب اسم…')} autoComplete="off" value={search} onChange={(e) => setSearch(e.target.value)} />
-              <div className="nc-pick">
-                {hits.map((u) => (
-                  <button key={u.id} type="button" onClick={() => { setSel((s) => [...s, u.id]); setEr((e) => ({ ...e, sel: undefined })); }}>
-                    <Avatar initials={u.initials} size={26} i={1} /><span>{lt(u.name)}</span><small>{lt(USER_TYPE[u.id.startsWith('stu') ? 'student' : 'owner'])}</small>
-                  </button>
-                ))}
-              </div>
+            <Field label={t('Pick users', 'اختار المستخدمين')} htmlFor="ncSearch">
+              <input className="input" id="ncSearch" placeholder={t('Type a name or email…', 'اكتب اسم أو إيميل…')} autoComplete="off" value={search} onChange={(e) => setSearch(e.target.value)} />
+              <LiveState live={users}>
+                <div className="nc-pick">
+                  {hits.map((u) => (
+                    <button key={u.id} type="button" onClick={() => { setSel((s) => [...s, u]); setSearch(''); }}>
+                      <span>{u.name}</span><small>{u.role === 'tenant' ? t('Student', 'طالب') : t('Owner', 'مالك')} · {u.email}</small>
+                    </button>
+                  ))}
+                </div>
+              </LiveState>
               <div className="chips-s">
-                {sel.map((id) => <span key={id}>{lt(api.anyUser(id)?.name)}<button type="button" aria-label={t('Remove', 'شيل')} onClick={() => setSel((s) => s.filter((x) => x !== id))}><Icon name="close" size="xs" /></button></span>)}
+                {sel.map((u) => <span key={u.id}>{u.name}<button type="button" aria-label={t('Remove', 'شيل')} onClick={() => setSel((s) => s.filter((x) => x.id !== u.id))}><Icon name="close" size="xs" /></button></span>)}
               </div>
             </Field>
           )}
-          <div className="field"><span className="label" id="ncChL">{t('Channel', 'القناة')}</span>
+          <div className="field"><span className="label" id="ncChL">{t('Channels', 'القنوات')}</span>
             <div className="seg2" role="group" aria-labelledby="ncChL">
-              {(Object.entries(CHANNEL) as [Channel, typeof CHANNEL[Channel]][]).map(([k, v]) => <button key={k} type="button" className={ch === k ? 'is-on' : ''} aria-pressed={ch === k} onClick={() => setCh(k)}>{lt(v)}</button>)}
+              {(Object.keys(L.ch) as Ch[]).map((k) => {
+                const on = chs.includes(k);
+                return <button key={k} type="button" className={on ? 'is-on' : ''} aria-pressed={on} onClick={() => setChs((c) => (on ? c.filter((x) => x !== k) : [...c, k]))}>{L.ch[k]}</button>;
+              })}
             </div>
           </div>
-          <Field label={t('Title (English)', 'العنوان (إنجليزي)')} htmlFor="ncTitleEn" req error={er.titleEn}>
-            <input className="input" id="ncTitleEn" name="titleEn" maxLength={80} value={f.titleEn} onChange={(e) => set('titleEn', e.target.value)} />
+          <Field label={t('Title', 'العنوان')} htmlFor="ncTitle" req>
+            <input className="input" id="ncTitle" maxLength={190} value={title} onChange={(e) => setTitle(e.target.value)} />
           </Field>
-          <Field label={t('Title (Arabic)', 'العنوان (عربي)')} htmlFor="ncTitleAr" req error={er.titleAr}>
-            <input className="input" id="ncTitleAr" name="titleAr" dir="rtl" maxLength={80} value={f.titleAr} onChange={(e) => set('titleAr', e.target.value)} />
+          <Field label={t('Message', 'الرسالة')} htmlFor="ncBody" req>
+            <textarea className="textarea" id="ncBody" maxLength={5000} rows={5} value={body} onChange={(e) => setBody(e.target.value)} />
           </Field>
-          <Field label={t('Message', 'الرسالة')} htmlFor="ncBody" req error={er.body} hint={t('Up to 500 characters. Don’t include personal data.', 'لحد ٥٠٠ حرف. متحطش بيانات شخصية.')}>
-            <textarea className="textarea" id="ncBody" name="body" maxLength={500} value={f.body} onChange={(e) => set('body', e.target.value)} />
+          <Field label={t('Schedule (optional)', 'ميعاد الإرسال (اختياري)')} htmlFor="ncWhen" hint={t('Leave empty to send now.', 'سيبه فاضي عشان يتبعت دلوقتي.')}>
+            <input className="input" id="ncWhen" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
           </Field>
-          <Field label={t('When', 'إمتى')} htmlFor="ncWhen">
-            <select className="select" id="ncWhen" name="when" value={f.when} onChange={(e) => set('when', e.target.value)}>
-              <option value="now">{t('Send now (demo)', 'ابعت دلوقتي (تجريبي)')}</option>
-              <option value="later">{t('Schedule for tomorrow 10:00', 'جدوله بكرة ١٠ الصبح')}</option>
-            </select>
-          </Field>
+          {err && <p role="alert" style={{ color: 'var(--danger)' }}>{err}</p>}
         </form>
       }
       foot={<>
         <button type="button" className="btn btn-ghost" onClick={onClose}>{t('Cancel', 'إلغاء')}</button>
-        <button type="button" className="btn btn-primary" onClick={send}><Icon name="send" size="sm" />{t('Send', 'ابعت')}</button>
+        <button type="submit" form="ncForm" className={`btn btn-primary ${busy ? 'is-loading' : ''}`} disabled={busy}><Icon name="send" size="sm" />{when ? t('Schedule', 'جدول') : t('Send', 'ابعت')}</button>
       </>}
+    />
+  );
+}
+
+function BroadcastDrawer({ b, onClose, onChanged }: { b: ApiBroadcast; onClose: () => void; onChanged: () => void }) {
+  const { t, num } = useI18n();
+  const { fmt, toastMsg, confirm } = useAdmin();
+  const { has } = useStaff();
+  const L = useLabels();
+  const load = useCallback(() => broadcastDeliveries(b.id), [b.id]);
+  const dl = useLive<ApiDelivery>(load);
+  const by = (s: string) => dl.rows.filter((d) => d.status === s).length;
+  const canCancel = has('notifications.send') && ['draft', 'scheduled', 'queued'].includes(b.status);
+  const cancel = () => confirm({
+    title: t('Cancel this notification?', 'تلغي الإشعار ده؟'),
+    body: t('It will not be sent. This is recorded in the audit log.', 'مش هيتبعت. ده بيتسجّل في سجل النشاط.'),
+    label: t('Cancel send', 'الغي الإرسال'),
+    onOk: async () => {
+      try { await cancelBroadcast(b.id); toastMsg(t('Notification cancelled', 'الإشعار اتلغى')); onChanged(); onClose(); }
+      catch (e) { toastMsg(apiErrText(e, t('Could not cancel the notification', 'معرفناش نلغي الإشعار')), 'alert'); }
+    },
+  });
+  const at = (iso: string | null) => (iso ? `${fmt.fdate(day(iso))} ${iso.slice(11, 16)}` : '—');
+  return (
+    <Overlay kind="drawer" onClose={onClose} title={b.title}
+      body={<>
+        <div className="dw-sec"><StatusPill map={BCAST_API_ST} k={b.status} /></div>
+        <KV rows={[
+          [t('Audience', 'الجمهور'), L.audOf(b)],
+          [t('Channels', 'القنوات'), b.channels.map((c) => L.ch[c as Ch] ?? c).join(' + ')],
+          [t('Recipients', 'المستلمين'), b.recipients_count != null ? num(b.recipients_count) : '—'],
+          [t('Created', 'اتعمل'), at(b.created_at)],
+          !!b.scheduled_at && [t('Scheduled for', 'متجدول لـ'), at(b.scheduled_at)],
+          !!b.finished_at && [t('Finished', 'خلص'), at(b.finished_at)],
+          !!b.error && [t('Error', 'الخطأ'), b.error],
+        ]} />
+        <h4 style={{ margin: '20px 0 8px' }}>{t('Message', 'الرسالة')}</h4>
+        <p className="muted" style={{ whiteSpace: 'pre-wrap' }}>{b.body}</p>
+        <h4 style={{ margin: '20px 0 8px' }}>{t('Deliveries', 'التوصيل')}</h4>
+        <LiveState live={dl}>
+          {dl.rows.length
+            ? <div className="row wrap" style={{ ['--gap' as string]: '8px' }}>{Object.entries(DELIVERY_API_ST).map(([k]) => <span key={k}><StatusPill map={DELIVERY_API_ST} k={k} /> <b className="num">{num(by(k))}</b></span>)}</div>
+            : <p className="muted-s">{t('No deliveries yet.', 'لسه مفيش توصيل.')}</p>}
+        </LiveState>
+      </>}
+      foot={canCancel ? <button type="button" className="btn btn-ghost" style={{ color: 'var(--danger)' }} onClick={cancel}>{t('Cancel send', 'الغي الإرسال')}</button> : undefined}
     />
   );
 }
 
 export function NotificationsScreen() {
   const { t, lt, num } = useI18n();
-  const { db, api, fmt, actions, confirm, toastMsg } = useAdmin();
+  const { fmt } = useAdmin();
+  const { has } = useStaff();
   const q = useOpsQuery();
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [composing, setComposing] = useState(false);
-  useOpenParam(q.open, setOpenId);
-  useEffect(() => { if (q.compose) setComposing(true); }, [q.compose]);
-  const B = db.broadcasts;
-  const x = openId ? B.find((y) => y.id === openId) : undefined;
-  const sent = B.filter((b) => b.status === 'sent'), read = B.filter((b) => b.readRate !== null);
-
-  const cancelSend = (id: string) => {
-    setOpenId(null);
-    confirm({
-      title: t('Cancel scheduled notification?', 'تلغي الإشعار المجدول؟'), body: t('It moves back to drafts.', 'هيرجع للمسودات.'), label: t('Cancel send', 'الغي'), danger: true,
-      onOk: () => {
-        actions.mutate((d, { log }) => { d.broadcasts.find((b) => b.id === id)!.status = 'draft'; log('cancel_broadcast', L('Cancelled scheduled notification', 'لغى إشعار مجدول'), id); });
-        toastMsg(t('Moved to drafts', 'رجع للمسودات'));
-      },
-    });
-  };
-
-  return (
-    <>
-      <PageHead title={t('Notifications center', 'مركز الإشعارات')} sub={t('Compose announcements and review what was sent.', 'اكتب إعلانات وراجع اللي اتبعت.')}
-        actions={<button type="button" className="btn btn-primary btn-sm" onClick={() => setComposing(true)}><Icon name="send" size="sm" />{t('Compose', 'اكتب إشعار')}</button>} />
-      <div className="rule-b"><Icon name="info" /><div><b>{t('Demo sending.', 'إرسال تجريبي.')}</b> {t('No delivery service (push, SMS or email) is connected yet. Sending records the notification here and shows the audience size, but nothing reaches real users.', 'مفيش خدمة توصيل (إشعارات أو SMS أو إيميل) متوصلة لسه. الإرسال بيسجّل الإشعار هنا ويوضّح عدد المستلمين، بس مش بيوصل لمستخدمين حقيقيين.')}</div></div>
+  const L = useLabels();
+  const live = useLive<ApiBroadcast>(adminBroadcasts);
+  const [compose, setCompose] = useState(q.compose);
+  const [openId, setOpenId] = useState<number | null>(null);
+  useOpenParam(q.open, (id) => setOpenId(Number(id) || null));
+  const R = live.rows, x = R.find((b) => b.id === openId);
+  const canSend = has('notifications.send');
+  return <>
+    <PageHead title={t('Notifications center', 'مركز الإشعارات')} sub={t('Send announcements to students and owners, and follow their delivery.', 'ابعت إعلانات للطلاب والملاك وتابع توصيلها.')}
+      actions={canSend ? <button type="button" className="btn btn-primary btn-sm" onClick={() => setCompose(true)}><Icon name="plus" size="sm" />{t('Compose', 'اكتب إشعار')}</button> : undefined} />
+    <LiveState live={live}>
       <div className="stats">
-        <StatCard icon="send" tone="t-cedar" value={num(sent.length)} label={t('Sent', 'اتبعتت')} />
-        <StatCard icon="calendar" tone="t-saff" value={num(B.filter((b) => b.status === 'scheduled').length)} label={t('Scheduled', 'مجدولة')} />
-        <StatCard icon="users" tone="t-succ" value={num(sum(sent, (b) => b.recipients))} label={t('Recipients (total)', 'المستلمين (إجمالي)')} />
-        <StatCard icon="eye" tone="t-terra" value={read.length ? fmt.pct(sum(read, (b) => b.readRate!) / read.length) : '—'} label={t('Avg. read rate (in-app, mock)', 'متوسط القراءة (تجريبي)')} />
+        <StatCard icon="send" tone="t-cedar" value={num(R.filter((b) => b.status === 'sent').length)} label={t('Sent', 'اتبعتت')} />
+        <StatCard icon="users" tone="t-succ" value={num(R.reduce((s, b) => s + (b.status === 'sent' ? b.recipients_count ?? 0 : 0), 0))} label={t('Recipients (total)', 'المستلمين (الإجمالي)')} />
+        <StatCard icon="clock" tone="t-saff" value={num(R.filter((b) => b.status === 'scheduled').length)} label={t('Scheduled', 'متجدولة')} />
+        <StatCard icon="alert" tone="t-terra" value={num(R.filter((b) => b.status === 'failed').length)} label={t('Failed', 'فشلت')} />
       </div>
-      <DataTable<Broadcast>
-        id="bcs" rows={B} rowKey={(b) => b.id} exportName="notifications" tab={q.tab}
-        placeholder={t('Search notifications…', 'دوّر في الإشعارات…')} search={(b) => `${b.title.en} ${b.title.ar}`}
-        tabs={[
-          { value: 'all', label: t('All', 'الكل'), test: () => true },
-          ...Object.entries(BC_ST).map(([k, v]) => ({ value: k, label: lt(v.label), test: (b: Broadcast) => b.status === k })),
-        ]}
-        filters={[{ key: 'aud', label: t('Any audience', 'أي جمهور'), options: Object.entries(AUD).map(([k, v]) => [k, lt(v)] as [string, string]), test: (b, v) => b.audience === v }]}
+      <DataTable<ApiBroadcast>
+        id="live-broadcasts" rows={R} rowKey={(b) => String(b.id)} exportName="notifications" tab={q.tab}
+        placeholder={t('Search notifications…', 'دوّر في الإشعارات…')}
+        search={(b) => `${b.id} ${b.title} ${b.body}`}
+        tabs={[{ value: 'all', label: t('All', 'الكل'), test: () => true }, ...Object.entries(BCAST_API_ST).map(([k, v]) => ({ value: k, label: lt(v.label), test: (b: ApiBroadcast) => b.status === k }))]}
+        dateFilter={{ label: t('Date', 'التاريخ'), get: (b) => day(b.created_at) }}
         columns={[
-          { key: 't', header: t('Notification', 'الإشعار'), render: (b) => <div className="cell-sub"><b>{lt(b.title)}</b><small>{lt(CHANNEL[b.channel])} · {t('by', 'من')} {lt(api.adm(b.by)?.name)}</small></div>, sortValue: (b) => lt(b.title) },
-          { key: 'a', header: t('Audience', 'الجمهور'), render: (b) => <>{lt(AUD[b.audience])} <small className="muted-s num">· {num(b.recipients)}</small></>, sortValue: (b) => b.recipients, csv: (b) => b.recipients },
-          { key: 'at', header: t('Date', 'التاريخ'), render: (b) => fmt.fdate(b.at.slice(0, 10)), sortValue: (b) => b.at, csv: (b) => b.at },
-          { key: 'r', header: t('Read', 'اتقرا'), render: (b) => (b.readRate === null ? <span className="muted-s">—</span> : <><div className="occ-mini"><i style={{ width: `${b.readRate * 100}%` }} /></div><small className="muted-s num">{fmt.pct(b.readRate)}</small></>), sortValue: (b) => b.readRate || 0, csv: (b) => (b.readRate === null ? '' : `${Math.round(b.readRate * 100)}%`) },
-          { key: 'st', header: t('Status', 'الحالة'), render: (b) => <StatusPill map={BC_ST} k={b.status} />, sortValue: (b) => b.status, csv: (b) => lt(BC_ST[b.status].label) },
+          { key: 'title', header: t('Notification', 'الإشعار'), render: (b) => <span><b>{b.title}</b><small className="muted-s" style={{ display: 'block' }}>{b.body.length > 70 ? `${b.body.slice(0, 70)}…` : b.body}</small></span>, sortValue: (b) => b.title, csv: (b) => b.title },
+          { key: 'aud', header: t('Audience', 'الجمهور'), render: (b) => L.audOf(b), csv: (b) => L.audOf(b) },
+          { key: 'ch', header: t('Channels', 'القنوات'), render: (b) => b.channels.map((c) => L.ch[c as Ch] ?? c).join(' + '), csv: (b) => b.channels.join('+') },
+          { key: 'n', header: t('Recipients', 'المستلمين'), render: (b) => <span className="num">{b.recipients_count != null ? num(b.recipients_count) : '—'}</span>, sortValue: (b) => b.recipients_count ?? 0, csv: (b) => b.recipients_count ?? '' },
+          { key: 'status', header: t('Status', 'الحالة'), render: (b) => <StatusPill map={BCAST_API_ST} k={b.status} />, sortValue: (b) => b.status, csv: (b) => b.status },
+          { key: 'date', header: t('When', 'إمتى'), render: (b) => <span className="muted-s">{fmt.fdate(day(b.scheduled_at ?? b.created_at))}</span>, sortValue: (b) => b.scheduled_at ?? b.created_at, csv: (b) => b.scheduled_at ?? b.created_at },
         ]}
         onRowClick={(b) => setOpenId(b.id)}
       />
-      {x && (
-        <Overlay kind="drawer" onClose={() => setOpenId(null)} title={lt(x.title)} sub={lt(BC_ST[x.status].label)}
-          body={<>
-            <KV rows={[
-              [t('Audience', 'الجمهور'), `${lt(AUD[x.audience])} · ${num(x.recipients)}`],
-              [t('Channel', 'القناة'), lt(CHANNEL[x.channel])],
-              [t('Date', 'التاريخ'), fmt.fdate(x.at.slice(0, 10))],
-              [t('Created by', 'عمله'), lt(api.adm(x.by)?.name)],
-              [t('Read rate', 'نسبة القراءة'), x.readRate === null ? '—' : `${fmt.pct(x.readRate)} ${t('(mock)', '(تجريبي)')}`],
-            ]} />
-            <h3 className="h-s">{t('Message', 'الرسالة')}</h3><p>{lt(x.body)}</p>
-          </>}
-          foot={x.status === 'scheduled' ? <button type="button" className="btn btn-danger" onClick={() => cancelSend(x.id)}>{t('Cancel scheduled send', 'الغي الجدولة')}</button> : undefined}
-        />
-      )}
-      {composing && <Composer onClose={() => setComposing(false)} />}
-    </>
-  );
+    </LiveState>
+    {x && <BroadcastDrawer b={x} onClose={() => setOpenId(null)} onChanged={() => void live.reload()} />}
+    {compose && canSend && <Composer onClose={() => setCompose(false)} onSent={() => void live.reload()} />}
+  </>;
 }
