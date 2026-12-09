@@ -13,7 +13,7 @@ export type AdminRole = 'founder' | 'ops' | 'review' | 'support' | 'finance';
 export type AdminSection =
   | 'overview' | 'analytics' | 'users' | 'owners' | 'students' | 'properties' | 'requests' | 'rentals'
   | 'maintenance' | 'reviews' | 'reports' | 'complaints' | 'payments' | 'revenue' | 'notifications' | 'content'
-  | 'marketing' | 'locations' | 'admins' | 'logs' | 'settings';
+  | 'marketing' | 'locations' | 'admins' | 'logs' | 'files' | 'settings';
 
 export type UniId = 'bsu' | 'nahda' | 'bstu' | 'bsnu';
 export type AreaId = 'bsu' | 'downtown' | 'corniche' | 'east-nile' | 'new-beni-suef';

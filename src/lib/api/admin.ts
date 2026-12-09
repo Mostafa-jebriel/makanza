@@ -267,3 +267,13 @@ export const adminPermissions = () => apiData<ApiPermission[]>('/admin/permissio
 export const createRole = (name: string, permissions: string[]) => apiData<ApiRole>('/admin/roles', { method: 'POST', body: { name, permissions } });
 export const updateRole = (id: number, permissions: string[]) => apiData<ApiRole>(`/admin/roles/${id}`, { method: 'PUT', body: { permissions } });
 export const deleteRole = (id: number) => api(`/admin/roles/${id}`, { method: 'DELETE' });
+
+/* ---- 7.6 file catalog (`files.view`; delete `files.delete`, property images and finished exports only). No paths or URLs. ---- */
+export type FileKind = 'property_image' | 'contract' | 'verification' | 'maintenance' | 'support' | 'export';
+export type ApiFile = {
+  kind: FileKind; id: number; name: string; mime_type: string | null; size_bytes: number | null;
+  parent: { type: string; id: number }; uploaded_by: { id: number; name: string; email: string } | null;
+  status: string | null; expires_at: string | null; deletable: boolean; created_at: string | null;
+};
+export const adminFiles = (kind?: FileKind) => apiAll<ApiFile>('/admin/files', { per_page: 50, ...(kind ? { 'filter[kind]': kind } : {}) }, 20);
+export const deleteFile = (kind: FileKind, id: number) => api(`/admin/files/${kind}/${id}`, { method: 'DELETE' });

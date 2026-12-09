@@ -63,7 +63,7 @@ function useGroups() {
     ['ops', t('Operations', 'العمليات'), [['users', 'users', t('Users', 'المستخدمين')], ['owners', 'key', t('Owners', 'الملاك')], ['students', 'cap', t('Students', 'الطلاب')], ['properties', 'building', t('Properties', 'العقارات')], ['requests', 'inbox', t('Requests & Bookings', 'الطلبات والحجوزات')], ['rentals', 'doc', t('Rentals', 'الإيجارات')], ['maintenance', 'wrench', t('Maintenance', 'الصيانة')], ['reviews', 'star', t('Reviews & Ratings', 'التقييمات')], ['reports', 'flag', t('Abuse Reports', 'البلاغات')], ['complaints', 'lifebuoy', t('Complaints & Support', 'الشكاوى والدعم')]]],
     ['finance', t('Finance', 'الماليات'), [['payments', 'wallet', t('Payments & Transactions', 'المدفوعات والمعاملات')], ['revenue', 'coins', t('Revenue & Commissions', 'الإيرادات والعمولات')]]],
     ['engage', t('Engagement', 'التواصل'), [['notifications', 'bell', t('Notifications Center', 'مركز الإشعارات')], ['content', 'fileText', t('Content', 'المحتوى')], ['marketing', 'megaphone', t('Marketing & Promotions', 'التسويق والعروض')]]],
-    ['system', t('System', 'النظام'), [['locations', 'pin', t('Locations & Universities', 'المناطق والجامعات')], ['admins', 'shield', t('Admins & Permissions', 'الأدمنز والصلاحيات')], ['logs', 'activity', t('Activity Logs', 'سجل النشاط')], ['settings', 'gear', t('System Settings', 'إعدادات النظام')]]],
+    ['system', t('System', 'النظام'), [['locations', 'pin', t('Locations & Universities', 'المناطق والجامعات')], ['admins', 'shield', t('Admins & Permissions', 'الأدمنز والصلاحيات')], ['logs', 'activity', t('Activity Logs', 'سجل النشاط')], ['files', 'archive', t('Files', 'الملفات')], ['settings', 'gear', t('System Settings', 'إعدادات النظام')]]],
   ] as [string, string, NavItem[]][];
 }
 

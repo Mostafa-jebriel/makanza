@@ -66,7 +66,7 @@ export const ROLES: Record<AdminRole, RoleDef> = {
   support:{ label:L('Customer Support Admin','أدمن خدمة العملاء'), tone:'warning' },
   finance:{ label:L('Finance Admin','أدمن الماليات'), tone:'neutral' },
 };
-export const SECTIONS: AdminSection[] = ['overview','analytics','users','owners','students','properties','requests','rentals','maintenance','reviews','complaints','payments','revenue','notifications','content','marketing','locations','admins','logs','settings'];
+export const SECTIONS: AdminSection[] = ['overview','analytics','users','owners','students','properties','requests','rentals','maintenance','reviews','complaints','payments','revenue','notifications','content','marketing','locations','admins','logs','files','settings'];
 
 const TERMS: readonly (readonly [string, string])[] = [ ['2025-09-01','2026-06-30'], ['2025-10-01','2026-06-30'], ['2026-02-01','2026-06-30'], ['2026-07-01','2026-08-31'], ['2026-09-01','2027-06-30'], ['2026-10-01','2027-06-30'], ['2026-09-15','2027-01-31'], ['2026-12-01','2027-06-30'], ['2027-02-01','2027-06-30'] ];
 
