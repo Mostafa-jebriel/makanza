@@ -32,13 +32,6 @@ export function UserForm({ user, role, onClose, onSaved }: {
   const [formErr, setFormErr] = useState<string | null>(null);
   const canSeePhone = !user || 'phone' in user;
 
-  const OBLIGATION: Record<string, string> = {
-    bookings: t('open bookings', 'حجوزات مفتوحة'),
-    rentals: t('upcoming or active rentals', 'إيجارات قادمة أو نشطة'),
-    disputes: t('open disputes', 'نزاعات مفتوحة'),
-    commissions: t('commissions due', 'عمولات مستحقة'),
-    properties: t('properties that are not archived', 'عقارات مش مؤرشفة'),
-  };
 
   const save = async () => {
     const local: Record<string, string> = {};
@@ -59,7 +52,7 @@ export function UserForm({ user, role, onClose, onSaved }: {
       onClose();
     } catch (e) {
       if (e instanceof ApiError && e.code === 'user_has_active_obligations') {
-        const list = (e.errors.obligations ?? []).map((k) => OBLIGATION[k] ?? k).join(t(', ', '، '));
+        const list = obligationText(t, e.errors.obligations);
         setFormErr(t(`The role cannot change while the account has: ${list}.`, `مينفعش نغيّر الدور والحساب عليه: ${list}.`));
       } else if (e instanceof ApiError && e.status === 422 && Object.keys(e.errors).length) {
         setErrs(Object.fromEntries(Object.entries(e.errors).map(([k, v]) => [k, v[0]])));
@@ -106,4 +99,16 @@ export function UserForm({ user, role, onClose, onSaved }: {
       </>}
     />
   );
+}
+
+/** Readable list of the `errors.obligations` keys of a 409 `user_has_active_obligations`. */
+export function obligationText(t: (en: string, ar: string) => string, keys: string[] | undefined): string {
+  const names: Record<string, string> = {
+    bookings: t('open bookings', 'حجوزات مفتوحة'),
+    rentals: t('upcoming or active rentals', 'إيجارات قادمة أو نشطة'),
+    disputes: t('open disputes', 'نزاعات مفتوحة'),
+    commissions: t('commissions due', 'عمولات مستحقة'),
+    properties: t('properties that are not archived', 'عقارات مش مؤرشفة'),
+  };
+  return (keys ?? []).map((k) => names[k] ?? k).join(t(', ', '، '));
 }

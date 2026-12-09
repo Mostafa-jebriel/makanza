@@ -8,7 +8,7 @@
    so the design's extra columns and detail tabs are not shown here. */
 import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  activateUser, adminUser, adminUsers, blockUser, suspendUser, unblockUser, userActivity, type ApiActivityItem, type ApiAdminUser,
+  activateUser, adminUser, deleteUser, adminUsers, blockUser, suspendUser, unblockUser, userActivity, type ApiActivityItem, type ApiAdminUser,
 } from '@/lib/api/admin';
 import { ApiError } from '@/lib/api/client';
 import { ACTIVITY_ACTION, LOGIN_EVENT, USER_API_ST, VERIFY_API_ST } from '@/lib/admin/labels';
@@ -20,10 +20,10 @@ import { DataTable } from '../DataTable';
 import { KV } from '../ui';
 import { useOpenParam, useOpsQuery } from '../ops/shared';
 import { LiveState, TextPrompt, apiErrText, day, useLive, useStaff } from '../ops/live';
-import { UserForm } from './UserForm';
+import { UserForm, obligationText } from './UserForm';
 
 type Role = 'tenant' | 'landlord';
-type Prompt = { kind: 'suspend' | 'block'; id: number } | null;
+type Prompt = { kind: 'suspend' | 'block' | 'delete'; id: number } | null;
 
 const verifyOf = (u: ApiAdminUser) => u.student_profile?.verification_status ?? u.landlord_profile?.verification_status ?? null;
 
@@ -91,7 +91,7 @@ function LivePeople({ role }: { role?: Role }) {
           onRowClick={(u) => setOpenId(u.id)}
         />
       </LiveState>
-      {openId != null && <UserDrawer id={openId} onClose={() => setOpenId(null)} onChanged={live.replace} />}
+      {openId != null && <UserDrawer id={openId} onClose={() => setOpenId(null)} onChanged={live.replace} onDeleted={() => { setOpenId(null); live.reload(); }} />}
       {adding && <UserForm role={role} onClose={() => setAdding(false)} onSaved={(u) => {
         live.reload();
         toastMsg(t(`Invitation sent to ${u.email}`, `الدعوة اتبعتت لـ ${u.email}`));
@@ -100,7 +100,7 @@ function LivePeople({ role }: { role?: Role }) {
   );
 }
 
-function UserDrawer({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: (u: ApiAdminUser) => void }) {
+function UserDrawer({ id, onClose, onChanged, onDeleted }: { id: number; onClose: () => void; onChanged: (u: ApiAdminUser) => void; onDeleted: () => void }) {
   const { t, lt } = useI18n();
   const { fmt, toastMsg, confirm } = useAdmin();
   const { has } = useStaff();
@@ -111,7 +111,7 @@ function UserDrawer({ id, onClose, onChanged }: { id: number; onClose: () => voi
   const [busy, setBusy] = useState(false);
   const u = live.rows[0];
   const keep = (x: ApiAdminUser) => { live.replace(x); onChanged(x); };
-  const canManage = has('users.manage'), canBlock = has('users.block'), canEdit = has('users.update');
+  const canManage = has('users.manage'), canBlock = has('users.block'), canEdit = has('users.update'), canDelete = has('users.delete');
 
   const run = (call: () => Promise<ApiAdminUser>, ok: string, fail: string) => async () => {
     setBusy(true);
@@ -172,9 +172,10 @@ function UserDrawer({ id, onClose, onChanged }: { id: number; onClose: () => voi
               </ul>
             ) : <p className="muted-s">{t('No status changes yet.', 'مفيش تغييرات في الحالة لسه.')}</p>}
             {has('users.view_activity') && <ActivityFeed id={u.id} />}
-            {!canManage && !canBlock && !canEdit && <p className="muted-s">{t('Your role can view accounts but not change their status.', 'دورك يقدر يشوف الحسابات بس مايقدرش يغيّر حالتها.')}</p>}
+            {!canManage && !canBlock && !canEdit && !canDelete && <p className="muted-s">{t('Your role can view accounts but not change their status.', 'دورك يقدر يشوف الحسابات بس مايقدرش يغيّر حالتها.')}</p>}
           </>}</LiveState>}
-          foot={u && (canManage || canBlock || canEdit) ? <>
+          foot={u && (canManage || canBlock || canEdit || canDelete) ? <>
+            {canDelete && <button type="button" className="btn btn-ghost" style={{ color: 'var(--danger)' }} disabled={busy} onClick={() => setPrompt({ kind: 'delete', id })}><Icon name="trash" size="sm" />{t('Delete', 'احذف')}</button>}
             {canEdit && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setEditing(true)}><Icon name="edit" size="sm" />{t('Edit', 'تعديل')}</button>}
             {canBlock && st !== 'blocked' && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setPrompt({ kind: 'block', id })}><Icon name="ban" size="sm" />{t('Block', 'احظر')}</button>}
             {canBlock && st === 'blocked' && <button type="button" className="btn btn-outline" disabled={busy} onClick={unblock}>{t('Unblock', 'شيل الحظر')}</button>}
@@ -184,7 +185,28 @@ function UserDrawer({ id, onClose, onChanged }: { id: number; onClose: () => voi
         />
       )}
       {editing && u && <UserForm user={u} onClose={() => setEditing(false)} onSaved={(x) => { keep(x); toastMsg(t('Account saved', 'الحساب اتحفظ')); }} />}
-      {prompt && (
+      {prompt?.kind === 'delete' && (
+        <TextPrompt
+          title={t('Delete this account?', 'تحذف الحساب ده؟')}
+          body={t('The person is signed out and can no longer sign in, and the account leaves this list. Name, email and phone are erased after the retention period (365 days); payments and the audit log are kept. Accounts with open bookings, rentals, disputes, commissions due or unarchived properties cannot be deleted.', 'الشخص هيخرج ومش هيقدر يدخل تاني، والحساب هيختفي من القايمة. الاسم والإيميل والتليفون بيتمسحوا بعد مدة الاحتفاظ (٣٦٥ يوم)، والمدفوعات وسجل النشاط بيفضلوا. الحساب اللي عليه حجوزات أو إيجارات أو نزاعات مفتوحة أو عمولات مستحقة أو عقارات مش مؤرشفة مينفعش يتحذف.')}
+          label={t('Reason (optional)', 'السبب (اختياري)')} required={false} max={1000} okLabel={t('Delete', 'احذف')} danger
+          onClose={() => setPrompt(null)}
+          onSubmit={async (reason) => {
+            try {
+              await deleteUser(prompt.id, reason || null);
+              toastMsg(t('Account deleted', 'الحساب اتحذف'));
+              onDeleted();
+              return null;
+            } catch (e) {
+              if (e instanceof ApiError && e.code === 'user_has_active_obligations') {
+                return t(`This account cannot be deleted while it has: ${obligationText(t, e.errors.obligations)}.`, `مينفعش نحذف الحساب وعليه: ${obligationText(t, e.errors.obligations)}.`);
+              }
+              return apiErrText(e, t('Could not delete the account', 'معرفناش نحذف الحساب'));
+            }
+          }}
+        />
+      )}
+      {prompt && prompt.kind !== 'delete' && (
         <TextPrompt
           title={prompt.kind === 'block' ? t('Block this account?', 'تحظر الحساب ده؟') : t('Suspend this account?', 'توقف الحساب ده؟')}
           body={prompt.kind === 'block'

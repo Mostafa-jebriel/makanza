@@ -115,6 +115,7 @@ export const unblockUser = (id: number) => apiData<ApiAdminUser>(`/admin/users/$
 export interface InviteUserInput { name: string; email: string; role: 'tenant' | 'landlord'; phone?: string | null; locale?: 'en' | 'ar' }
 export interface UpdateUserInput { name?: string; phone?: string | null; locale?: 'en' | 'ar'; role?: 'tenant' | 'landlord' }
 export const inviteUser = (body: InviteUserInput) => apiData<ApiAdminUser>('/admin/users', { method: 'POST', body });
+export const deleteUser = (id: number, reason: string | null) => api<void>(`/admin/users/${id}`, { method: 'DELETE', body: reason ? { reason } : {} });
 export const updateUser = (id: number, body: UpdateUserInput) => apiData<ApiAdminUser>(`/admin/users/${id}`, { method: 'PATCH', body });
 
 /* ---- 7.2-D activity (`users.view_activity`) and login history (`login_history.view`) ---- */
