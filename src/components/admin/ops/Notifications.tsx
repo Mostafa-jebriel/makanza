@@ -6,7 +6,7 @@
    and …/{id}/cancel (`notifications.send`; only draft/scheduled/queued can be cancelled).
    The backend has one title (not English + Arabic), no audience preview count and no read rate, so those design
    parts are not shown. Delivery uses the configured mail/push drivers (Q11/Q28: `log` until providers are chosen). */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   adminUsers, broadcastDeliveries, adminBroadcasts, cancelBroadcast, sendBroadcast,
   type ApiAdminUser, type ApiBroadcast, type ApiDelivery,
@@ -17,7 +17,8 @@ import { Field, Overlay, PageHead, StatCard, StatusPill } from '@/components/por
 import { useI18n } from '@/components/providers/AppProvider';
 import { useAdmin } from '../AdminPortal';
 import { DataTable } from '../DataTable';
-import { KV } from '../ui';
+import { KV, Seg } from '../ui';
+import { TemplatesView } from './Templates';
 import { LiveState, apiErrText, day, useLive, useStaff } from './live';
 import { useOpenParam, useOpsQuery } from './shared';
 
@@ -186,7 +187,19 @@ function BroadcastDrawer({ b, onClose, onChanged }: { b: ApiBroadcast; onClose: 
   );
 }
 
+/** Broadcasts and (D83) templates share the Notifications center; each view needs its own permission. */
 export function NotificationsScreen() {
+  const { t } = useI18n();
+  const { has } = useStaff();
+  const canB = has('notifications.view'), canT = has('notification_templates.manage');
+  const [view, setView] = useState<'broadcasts' | 'templates'>(canB ? 'broadcasts' : 'templates');
+  const switcher = canB && canT
+    ? <Seg<'broadcasts' | 'templates'> value={view} onChange={setView} label={t('View', 'العرض')} items={[['broadcasts', t('Broadcasts', 'الإعلانات')], ['templates', t('Templates', 'القوالب')]]} />
+    : undefined;
+  return view === 'templates' && canT ? <TemplatesView switcher={switcher} /> : <BroadcastsView switcher={switcher} />;
+}
+
+function BroadcastsView({ switcher }: { switcher?: ReactNode }) {
   const { t, lt, num } = useI18n();
   const { fmt } = useAdmin();
   const { has } = useStaff();
@@ -200,7 +213,7 @@ export function NotificationsScreen() {
   const canSend = has('notifications.send');
   return <>
     <PageHead title={t('Notifications center', 'مركز الإشعارات')} sub={t('Send announcements to students and owners, and follow their delivery.', 'ابعت إعلانات للطلاب والملاك وتابع توصيلها.')}
-      actions={canSend ? <button type="button" className="btn btn-primary btn-sm" onClick={() => setCompose(true)}><Icon name="plus" size="sm" />{t('Compose', 'اكتب إشعار')}</button> : undefined} />
+      actions={<>{switcher}{canSend && <button type="button" className="btn btn-primary btn-sm" onClick={() => setCompose(true)}><Icon name="plus" size="sm" />{t('Compose', 'اكتب إشعار')}</button>}</>} />
     <LiveState live={live}>
       <div className="stats">
         <StatCard icon="send" tone="t-cedar" value={num(R.filter((b) => b.status === 'sent').length)} label={t('Sent', 'اتبعتت')} />

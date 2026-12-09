@@ -287,3 +287,10 @@ export const saveSettings = (scope: SettingsScope, settings: Record<string, unkn
 export type ApiAlertSub = { key: string; label: string; enabled: boolean };
 export const alertSubscriptions = () => apiData<ApiAlertSub[]>('/admin/alert-subscriptions');
 export const saveAlertSubscriptions = (subscriptions: Record<string, boolean>) => apiData<ApiAlertSub[]>('/admin/alert-subscriptions', { method: 'PUT', body: { subscriptions } });
+
+/* ---- notification templates (matrix 6.20, D83): `notification_templates.manage`; no delete; key/channel/locale fixed after create ---- */
+export type ApiTemplate = { id: number; key: string; channel: 'database' | 'email' | 'push'; locale: 'en' | 'ar'; subject: string | null; body: string; is_system: boolean; is_active: boolean; allowed_placeholders: string[]; updated_at: string | null };
+export const TEMPLATE_KEYS: Record<string, string[]> = { 'broadcast.announcement': ['name', 'platform_name'], 'booking.requested': ['name', 'listing_title'], 'booking.accepted': ['name', 'listing_title'], 'payment.overdue': ['name', 'amount', 'due_date'] };
+export const adminTemplates = () => apiAll<ApiTemplate>('/admin/notification-templates', { per_page: 50 });
+export const createTemplate = (body: { key: string; channel: string; locale: string; subject?: string | null; body: string; is_active?: boolean }) => apiData<ApiTemplate>('/admin/notification-templates', { method: 'POST', body });
+export const updateTemplate = (id: number, body: { subject?: string | null; body?: string; is_active?: boolean }) => apiData<ApiTemplate>(`/admin/notification-templates/${id}`, { method: 'PATCH', body });
