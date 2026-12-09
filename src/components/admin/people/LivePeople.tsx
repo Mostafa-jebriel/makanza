@@ -19,6 +19,7 @@ import { DataTable } from '../DataTable';
 import { KV } from '../ui';
 import { useOpenParam, useOpsQuery } from '../ops/shared';
 import { LiveState, TextPrompt, apiErrText, day, useLive, useStaff } from '../ops/live';
+import { UserForm } from './UserForm';
 
 type Role = 'tenant' | 'landlord';
 type Prompt = { kind: 'suspend' | 'block'; id: number } | null;
@@ -31,8 +32,10 @@ export function LiveStudents() { return <Suspense fallback={null}><LivePeople ro
 
 function LivePeople({ role }: { role?: Role }) {
   const { t, lt, num } = useI18n();
-  const { fmt } = useAdmin();
+  const { fmt, toastMsg } = useAdmin();
+  const { has } = useStaff();
   const q = useOpsQuery();
+  const [adding, setAdding] = useState(false);
   const load = useCallback(() => adminUsers(role), [role]);
   const live = useLive<ApiAdminUser>(load);
   const [openId, setOpenId] = useState<number | null>(null);
@@ -49,7 +52,11 @@ function LivePeople({ role }: { role?: Role }) {
 
   return (
     <>
-      <PageHead title={title} sub={sub} />
+      <PageHead title={title} sub={sub} actions={has('users.create') ? (
+        <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />
+          {role === 'landlord' ? t('Add owner', 'إضافة مالك') : role === 'tenant' ? t('Add student', 'إضافة طالب') : t('Add user', 'إضافة مستخدم')}
+        </button>
+      ) : undefined} />
       <LiveState live={live}>
         <div className="stats">
           <StatCard icon={role === 'landlord' ? 'key' : role === 'tenant' ? 'cap' : 'users'} tone="t-cedar" value={num(R.length)} label={t('All accounts', 'كل الحسابات')} />
@@ -84,6 +91,10 @@ function LivePeople({ role }: { role?: Role }) {
         />
       </LiveState>
       {openId != null && <UserDrawer id={openId} onClose={() => setOpenId(null)} onChanged={live.replace} />}
+      {adding && <UserForm role={role} onClose={() => setAdding(false)} onSaved={(u) => {
+        live.reload();
+        toastMsg(t(`Invitation sent to ${u.email}`, `الدعوة اتبعتت لـ ${u.email}`));
+      }} />}
     </>
   );
 }
@@ -95,10 +106,11 @@ function UserDrawer({ id, onClose, onChanged }: { id: number; onClose: () => voi
   const load = useCallback(async () => [await adminUser(id)], [id]);
   const live = useLive<ApiAdminUser>(load);
   const [prompt, setPrompt] = useState<Prompt>(null);
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const u = live.rows[0];
   const keep = (x: ApiAdminUser) => { live.replace(x); onChanged(x); };
-  const canManage = has('users.manage'), canBlock = has('users.block');
+  const canManage = has('users.manage'), canBlock = has('users.block'), canEdit = has('users.update');
 
   const run = (call: () => Promise<ApiAdminUser>, ok: string, fail: string) => async () => {
     setBusy(true);
@@ -124,7 +136,7 @@ function UserDrawer({ id, onClose, onChanged }: { id: number; onClose: () => voi
   const st = u?.status;
   return (
     <>
-      {prompt == null && (
+      {prompt == null && !editing && (
         <Overlay kind="drawer" onClose={onClose} title={u ? u.name : `#${id}`}
           body={<LiveState live={live}>{u && <>
             <div className="dw-sec"><StatusPill map={USER_API_ST} k={u.status} /> {verifyOf(u) && <StatusPill map={VERIFY_API_ST} k={verifyOf(u)!} />}</div>
@@ -158,9 +170,10 @@ function UserDrawer({ id, onClose, onChanged }: { id: number; onClose: () => voi
                 ))}
               </ul>
             ) : <p className="muted-s">{t('No status changes yet.', 'مفيش تغييرات في الحالة لسه.')}</p>}
-            {!canManage && !canBlock && <p className="muted-s">{t('Your role can view accounts but not change their status.', 'دورك يقدر يشوف الحسابات بس مايقدرش يغيّر حالتها.')}</p>}
+            {!canManage && !canBlock && !canEdit && <p className="muted-s">{t('Your role can view accounts but not change their status.', 'دورك يقدر يشوف الحسابات بس مايقدرش يغيّر حالتها.')}</p>}
           </>}</LiveState>}
-          foot={u && (canManage || canBlock) ? <>
+          foot={u && (canManage || canBlock || canEdit) ? <>
+            {canEdit && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setEditing(true)}><Icon name="edit" size="sm" />{t('Edit', 'تعديل')}</button>}
             {canBlock && st !== 'blocked' && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setPrompt({ kind: 'block', id })}><Icon name="ban" size="sm" />{t('Block', 'احظر')}</button>}
             {canBlock && st === 'blocked' && <button type="button" className="btn btn-outline" disabled={busy} onClick={unblock}>{t('Unblock', 'شيل الحظر')}</button>}
             {canManage && (st === 'active' || st === 'pending') && <button type="button" className="btn btn-outline" disabled={busy} onClick={() => setPrompt({ kind: 'suspend', id })}>{t('Suspend', 'أوقف')}</button>}
@@ -168,6 +181,7 @@ function UserDrawer({ id, onClose, onChanged }: { id: number; onClose: () => voi
           </> : undefined}
         />
       )}
+      {editing && u && <UserForm user={u} onClose={() => setEditing(false)} onSaved={(x) => { keep(x); toastMsg(t('Account saved', 'الحساب اتحفظ')); }} />}
       {prompt && (
         <TextPrompt
           title={prompt.kind === 'block' ? t('Block this account?', 'تحظر الحساب ده؟') : t('Suspend this account?', 'توقف الحساب ده؟')}

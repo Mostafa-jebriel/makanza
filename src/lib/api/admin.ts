@@ -108,3 +108,11 @@ export const suspendUser = (id: number, reason: string) => apiData<ApiAdminUser>
 export const activateUser = (id: number) => apiData<ApiAdminUser>(`/admin/users/${id}/activate`, { method: 'POST' });
 export const blockUser = (id: number, reason: string) => apiData<ApiAdminUser>(`/admin/users/${id}/block`, { method: 'POST', body: { reason } });
 export const unblockUser = (id: number) => apiData<ApiAdminUser>(`/admin/users/${id}/unblock`, { method: 'POST' });
+
+/* ---- 7.2-B invite (`users.create`) and edit (`users.update`) ----
+   POST creates a `pending` account and emails a set-password link; PATCH accepts name/phone/locale/role only.
+   A role change with active obligations → 409 `user_has_active_obligations`, `errors.obligations` = keys. */
+export interface InviteUserInput { name: string; email: string; role: 'tenant' | 'landlord'; phone?: string | null; locale?: 'en' | 'ar' }
+export interface UpdateUserInput { name?: string; phone?: string | null; locale?: 'en' | 'ar'; role?: 'tenant' | 'landlord' }
+export const inviteUser = (body: InviteUserInput) => apiData<ApiAdminUser>('/admin/users', { method: 'POST', body });
+export const updateUser = (id: number, body: UpdateUserInput) => apiData<ApiAdminUser>(`/admin/users/${id}`, { method: 'PATCH', body });
