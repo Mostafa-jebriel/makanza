@@ -21,7 +21,7 @@ const pwScore = (v: string) => {
   return v ? Math.max(1, s) : 0;
 };
 
-export function SignUp({ initialRole = 'student' }: { initialRole?: 'student' | 'owner' }) {
+export function SignUp({ initialRole = 'student', initialRef = '' }: { initialRole?: 'student' | 'owner'; initialRef?: string }) {
   const { i18n, toast, register } = useApp();
   const { t, href } = i18n;
   const router = useRouter();
@@ -31,6 +31,7 @@ export function SignUp({ initialRole = 'student' }: { initialRole?: 'student' | 
   });
   const [role, setRole] = useState<'student' | 'owner'>(initialRole);
   const [terms, setTerms] = useState(false);
+  const [refCode, setRefCode] = useState(initialRef);
   const termsRef = useRef<HTMLLabelElement>(null);
   const [loading, run] = useSubmit();
 
@@ -51,6 +52,7 @@ export function SignUp({ initialRole = 'student' }: { initialRole?: 'student' | 
         const u = await register({
           name: `${v.first.trim()} ${v.last.trim()}`, email: v.email.trim().toLowerCase(), password: v.newpw,
           role: role === 'owner' ? 'landlord' : 'tenant', phone: v.phone ? `+20${v.phone.replace(/\D/g, '').replace(/^0/, '')}` : undefined, locale: i18n.lang,
+          referral_code: role === 'student' && refCode.trim() ? refCode.trim() : undefined,
         });
         // The API emails a verification link; students then complete their profile, owners land on their dashboard.
         router.push(href(u.role === 'student' ? '/profile-setup' : DASHBOARD_PATH[u.role]));
@@ -60,6 +62,9 @@ export function SignUp({ initialRole = 'student' }: { initialRole?: 'student' | 
         if (e2?.errors.email) {
           form.focus('email');
           toast(t('An account with this email already exists — sign in instead.', 'فيه حساب بالإيميل ده — ادخل بيه.'), 'alert', [href('/signin'), t('Sign in', 'ادخل')]);
+        } else if (e2?.errors.referral_code) {
+          document.getElementById('su-ref')?.focus();
+          toast(t('This referral code is not valid — check it or leave it empty.', 'كود الدعوة ده مش صالح — راجعه أو سيبه فاضي.'), 'alert');
         } else if (e2?.errors.password) {
           form.focus('newpw'); toast(e2.field('password') ?? '', 'alert');
         } else {
@@ -112,6 +117,13 @@ export function SignUp({ initialRole = 'student' }: { initialRole?: 'student' | 
             <span className="hint" aria-live="polite">{pwHints[score]}</span>
           </>}
         />
+        {role === 'student' && (
+          <div className="field">
+            <label className="label" htmlFor="su-ref">{t('Referral code (optional)', 'كود دعوة (اختياري)')}</label>
+            <input className="input" id="su-ref" name="referral_code" dir="ltr" maxLength={20} autoComplete="off" style={{ textTransform: 'uppercase' }}
+              value={refCode} onChange={(e) => setRefCode(e.target.value)} />
+          </div>
+        )}
         <label className="check" style={{ fontSize: 14 }} ref={termsRef}>
           <input type="checkbox" required name="terms" checked={terms} onChange={(e) => setTerms(e.target.checked)} />
           {t('I agree to the Terms & Privacy Policy', 'موافق على الشروط وسياسة الخصوصية')}

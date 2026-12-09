@@ -6,7 +6,7 @@
    Reach, clicks, channel and audience are in the design but not tracked (Q32): shown disabled as "not available yet". */
 import { useCallback, useState } from 'react';
 import {
-  adminCampaigns, adminCoupon, adminCoupons, createCampaign, createCoupon, disableCoupon, endCampaign, startCampaign, updateCampaign, updateCoupon,
+  adminCampaigns, adminCoupon, adminCoupons, adminReferrals, type ApiReferral, createCampaign, createCoupon, disableCoupon, endCampaign, startCampaign, updateCampaign, updateCoupon,
   type ApiCampaign, type ApiCoupon, type CampaignType,
 } from '@/lib/api/admin';
 import { apiAll } from '@/lib/api/client';
@@ -19,8 +19,9 @@ import { DataTable } from '../DataTable';
 import { KV, Seg } from '../ui';
 import { LiveState, apiErrText, day, useLive, useStaff } from '../ops/live';
 import { ModalFoot } from './shared';
+import { GroupEditor } from './LiveSettings';
 
-type Tab = 'campaigns' | 'coupons';
+type Tab = 'campaigns' | 'coupons' | 'referrals';
 
 function useTypeName() {
   const { t } = useI18n();
@@ -308,18 +309,61 @@ function CouponsTab() {
   );
 }
 
+/* ---------------- referrals (8.4): GET /admin/referrals (`referrals.view`); rules in settings group `referral` (`settings.manage`) ---------------- */
+const REF_ST: Record<ApiReferral['status'], [string, string, 'warning' | 'neutral' | 'success' | 'danger']> = {
+  pending: ['Signed up', 'سجّل', 'warning'], qualified: ['Qualified', 'اتأهل', 'neutral'], rewarded: ['Rewarded', 'اتكافأ', 'success'], rejected: ['Rejected', 'مرفوض', 'danger'],
+};
+
+function ReferralsTab() {
+  const { t, num, isAr } = useI18n();
+  const { fmt } = useAdmin();
+  const { has } = useStaff();
+  const live = useLive<ApiReferral>(useCallback(() => adminReferrals(), []));
+  const R = live.rows;
+  const st = (r: ApiReferral) => { const [en, ar, tone] = REF_ST[r.status]; return <Pill tone={tone}>{isAr ? ar : en}</Pill>; };
+  return (
+    <>
+      <LiveState live={live}>
+        <div className="stats">
+          <StatCard icon="users" tone="t-cedar" value={num(R.length)} label={t('Referred sign-ups', 'تسجيلات بدعوة')} />
+          <StatCard icon="check" tone="t-succ" value={num(R.filter((r) => r.status === 'qualified' || r.status === 'rewarded').length)} label={t('Qualified', 'اتأهلوا')} />
+          <StatCard icon="tag" tone="t-saff" value={num(R.filter((r) => r.status === 'rewarded').length)} label={t('Rewards issued', 'مكافآت اتصرفت')} />
+          <StatCard icon="ban" tone="t-terra" value={num(R.filter((r) => r.status === 'rejected').length)} label={t('Rejected (self-referral)', 'مرفوضة (دعوة لنفسه)')} />
+        </div>
+        <DataTable<ApiReferral>
+          id="referrals" rows={R} rowKey={(r) => String(r.id)} exportName="referrals"
+          placeholder={t('Search people…', 'دوّر بالاسم أو الإيميل…')} search={(r) => `${r.referrer?.name ?? ''} ${r.referrer?.email ?? ''} ${r.referred?.name ?? ''} ${r.referred?.email ?? ''} ${r.code ?? ''}`}
+          tabs={[{ value: 'all', label: t('All', 'الكل'), test: () => true }, ...(['pending', 'qualified', 'rewarded', 'rejected'] as const).map((s) => ({ value: s, label: isAr ? REF_ST[s][1] : REF_ST[s][0], test: (r: ApiReferral) => r.status === s }))]}
+          columns={[
+            { key: 'by', header: t('Invited by', 'الداعي'), render: (r) => <span><b>{r.referrer?.name ?? '—'}</b><small className="muted-s" style={{ display: 'block' }} dir="ltr">{r.code}</small></span>, sortValue: (r) => r.referrer?.name ?? '', csv: (r) => `${r.referrer?.email ?? ''} (${r.code ?? ''})` },
+            { key: 'who', header: t('New student', 'الطالب الجديد'), render: (r) => <span><b>{r.referred?.name ?? '—'}</b><small className="muted-s" style={{ display: 'block' }}>{r.referred?.email}</small></span>, sortValue: (r) => r.referred?.name ?? '', csv: (r) => r.referred?.email ?? '' },
+            { key: 'st', header: t('Status', 'الحالة'), render: (r) => <span>{st(r)}{r.rejection_reason === 'self_referral' && <small className="muted-s" style={{ display: 'block' }}>{t('Same contact as the inviter', 'نفس بيانات الداعي')}</small>}</span>, sortValue: (r) => r.status, csv: (r) => r.status },
+            { key: 'rw', header: t('Reward', 'المكافأة'), render: (r) => (r.reward_coupon ? <span><b dir="ltr">{r.reward_coupon.code}</b><small className="muted-s" style={{ display: 'block' }}>{r.reward_coupon.used ? t('used', 'اتستخدم') : t('not used yet', 'لسه ما اتستخدمش')}</small></span> : <span className="muted-s">{r.status === 'qualified' ? t('No reward set', 'مفيش مكافأة متحددة') : '—'}</span>), csv: (r) => r.reward_coupon?.code ?? '' },
+            { key: 'd', header: t('Signed up', 'سجّل'), render: (r) => <span className="muted-s">{r.created_at ? fmt.fdate(day(r.created_at)) : '—'}</span>, sortValue: (r) => r.created_at ?? '', csv: (r) => r.created_at ?? '' },
+          ]} />
+      </LiveState>
+      <div style={{ marginTop: 18 }}>
+        {has('settings.manage')
+          ? <GroupEditor scope="general" groups={['referral']} title={t('Referral rules', 'قواعد الدعوات')} sub={t('The reward is a single-use coupon on the inviter’s platform fee. Leave the reward type empty to give none.', 'المكافأة كوبون لمرة واحدة على رسوم المنصة للداعي. سيب نوع المكافأة فاضي عشان متديش مكافأة.')} />
+          : <p className="muted-s">{t('Referral rules are edited by admins with settings access.', 'قواعد الدعوات بيعدّلها اللي عنده صلاحية الإعدادات.')}</p>}
+      </div>
+    </>
+  );
+}
+
 export function LiveMarketingScreen() {
   const { t } = useI18n();
   const { has } = useStaff();
   const tabs: [Tab, string][] = [];
   if (has('campaigns.manage')) tabs.push(['campaigns', t('Campaigns', 'الحملات')]);
   if (has('coupons.manage')) tabs.push(['coupons', t('Coupons', 'الكوبونات')]);
+  if (has('referrals.view')) tabs.push(['referrals', t('Referrals', 'الدعوات')]);
   const [tab, setTab] = useState<Tab>(tabs[0]?.[0] ?? 'campaigns');
   return (
     <>
       <PageHead title={t('Marketing & promotions', 'التسويق والعروض')} sub={t('Campaigns and featured placements. Reach and clicks are not tracked.', 'الحملات وتمييز العقارات. الوصول والضغطات مش بيتتبعوا.')} />
       {tabs.length > 1 && <div style={{ marginBottom: 16 }}><Seg value={tab} items={tabs} onChange={setTab} label={t('Marketing sections', 'أقسام التسويق')} /></div>}
-      {tabs.length === 0 ? <p className="muted-s">{t('You do not have access to marketing.', 'معندكش صلاحية على التسويق.')}</p> : tab === 'campaigns' ? <CampaignsTab /> : <CouponsTab />}
+      {tabs.length === 0 ? <p className="muted-s">{t('You do not have access to marketing.', 'معندكش صلاحية على التسويق.')}</p> : tab === 'campaigns' ? <CampaignsTab /> : tab === 'coupons' ? <CouponsTab /> : <ReferralsTab />}
     </>
   );
 }

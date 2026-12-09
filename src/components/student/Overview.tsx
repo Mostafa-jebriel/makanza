@@ -15,6 +15,7 @@ import { Avatar, StatusPill, propImg } from '@/components/portal/ui';
 import { Countdown } from './home/shared';
 import { useMessageLandlord } from './home/landlord';
 import { CommissionCard } from './money/CommissionCard';
+import { ReferralCard } from './money/ReferralCard';
 
 const GAP = (g: string) => ({ ['--gap' as string]: g });
 
@@ -99,6 +100,7 @@ export function Overview() {
           </svg>
         </section>
         <div className="cgrid">{reqCard}{notifCard}</div>
+        <ReferralCard />
       </>
     );
   }
@@ -197,6 +199,7 @@ export function Overview() {
       </div>
 
       <CommissionCard />
+      <ReferralCard />
 
       <div className="ctiles">
         {tiles.map(([ic, label, h]) => (

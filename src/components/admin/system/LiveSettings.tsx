@@ -52,6 +52,11 @@ const LABELS: Record<string, Lbl> = {
   'commission.student_value': ['Student value', 'قيمة الطالب', 'Amount or percent, up to 3 decimals', 'مبلغ أو نسبة، لحد ٣ أرقام عشرية'],
   'commission.owner_value': ['Owner value', 'قيمة المالك', 'Amount or percent, up to 3 decimals', 'مبلغ أو نسبة، لحد ٣ أرقام عشرية'],
   'commission.due_trigger': ['Becomes due when', 'بتستحق لما'], 'commission.due_after_days': ['Due after (days)', 'تستحق بعد (أيام)'],
+  'referral.qualify_on': ['A referral qualifies when', 'الدعوة بتتأهل لما'],
+  'referral.reward_type': ['Reward type', 'نوع المكافأة', 'Empty = no reward coupon is issued', 'فاضي = مفيش كوبون مكافأة بيتصرف'],
+  'referral.reward_value': ['Reward value', 'قيمة المكافأة', 'Amount or percent off the referrer’s platform fee', 'مبلغ أو نسبة من رسوم المنصة لصاحب الدعوة'],
+  'referral.reward_currency': ['Reward currency', 'عملة المكافأة', 'Needed for a fixed amount (e.g. EGP)', 'مطلوبة للمبلغ الثابت (مثلاً EGP)'],
+  'referral.reward_valid_days': ['Reward valid for (days)', 'المكافأة صالحة (أيام)', 'Empty = no end date', 'فاضي = من غير نهاية'],
   'security.password_min_length': ['Minimum password length', 'أقل طول للباسورد'], 'security.login_max_attempts': ['Sign-in attempts before lock-out', 'محاولات الدخول قبل القفل'],
   'security.login_decay_minutes': ['Lock-out duration (minutes)', 'مدة القفل (دقايق)'], 'security.api_rate_limit_per_minute': ['API requests per minute', 'طلبات الـ API في الدقيقة'],
 };
@@ -60,6 +65,8 @@ const OPTIONS: Record<string, [string, string, string][]> = {
   'commission.payer': [['student', 'Student', 'الطالب'], ['owner', 'Owner', 'المالك'], ['both', 'Both', 'الاتنين']],
   'commission.type': [['fixed', 'Fixed amount', 'مبلغ ثابت'], ['percent', 'Percent of rent', 'نسبة من الإيجار']],
   'commission.due_trigger': [['rental_created', 'Rental created', 'الإيجار اتعمل'], ['rental_started', 'Rental started', 'الإيجار بدأ'], ['rental_ended', 'Rental ended', 'الإيجار انتهى']],
+  'referral.qualify_on': [['rental_started', 'Their first rental starts', 'أول إيجار ليه يبدأ'], ['rental_created', 'Their first rental is created', 'أول إيجار ليه يتعمل']],
+  'referral.reward_type': [['percent', 'Percent off the fee', 'نسبة من الرسوم'], ['fixed', 'Fixed amount', 'مبلغ ثابت']],
   'rental.allowed_periods': [['daily', 'Daily', 'يومي'], ['weekly', 'Weekly', 'أسبوعي'], ['monthly', 'Monthly', 'شهري'], ['yearly', 'Yearly', 'سنوي']],
   'general.locales': [['en', 'English', 'الإنجليزي'], ['ar', 'Arabic', 'العربي']],
   'student_profile.required_fields': [['university_id', 'University', 'الجامعة'], ['faculty_id', 'Faculty', 'الكلية'], ['student_number', 'Student number', 'رقم الطالب'], ['year_of_study', 'Year of study', 'السنة الدراسية']],
@@ -128,7 +135,7 @@ function SettingInput({ s, value, onChange }: { s: ApiSetting; value: unknown; o
 }
 
 /** Loads one or more registry groups, edits them, and saves only changed keys (one PUT per scope). */
-function GroupEditor({ scope, groups, title, sub, extra }: { scope: SettingsScope; groups?: string[]; title: string; sub?: string; extra?: ReactNode }) {
+export function GroupEditor({ scope, groups, title, sub, extra }: { scope: SettingsScope; groups?: string[]; title: string; sub?: string; extra?: ReactNode }) {
   const { t } = useI18n();
   const { toastMsg, confirm } = useAdmin();
   const [rows, setRows] = useState<ApiSetting[]>([]);

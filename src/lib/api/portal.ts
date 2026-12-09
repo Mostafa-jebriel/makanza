@@ -118,3 +118,11 @@ export interface ApiTenantCommission {
 }
 export const tenantCommissions = (status?: 'due' | 'collected' | 'waived') => apiAll<ApiTenantCommission>('/tenant/commissions', status ? { 'filter[status]': status } : {});
 export const redeemCoupon = (code: string, commissionId: number) => apiData<ApiTenantCommission>('/tenant/coupons/redeem', { method: 'POST', body: { code, commission_id: commissionId } });
+
+/* ---- 8.4 referral: GET /me/referral (code created on first call) ---- */
+export interface MyReferral {
+  code: string; is_active: boolean;
+  counts: { pending: number; qualified: number; rewarded: number; rejected: number };
+  rewards: { code: string; discount_type: 'fixed' | 'percent'; value: string; currency_code: string | null; valid_until: string | null; used: boolean; status: 'active' | 'disabled' }[];
+}
+export const myReferral = () => apiData<MyReferral>('/me/referral');

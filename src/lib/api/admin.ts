@@ -345,3 +345,12 @@ export const adminCoupon = (id: number) => apiData<ApiCoupon>(`/admin/coupons/${
 export const createCoupon = (body: CouponInput) => apiData<ApiCoupon>('/admin/coupons', { method: 'POST', body });
 export const updateCoupon = (id: number, body: CouponInput) => apiData<ApiCoupon>(`/admin/coupons/${id}`, { method: 'PATCH', body });
 export const disableCoupon = (id: number) => apiData<ApiCoupon>(`/admin/coupons/${id}/disable`, { method: 'POST' });
+
+/* ---- 8.4 referrals (`referrals.view`, read-only) ---- */
+export type ApiReferral = {
+  id: number; status: 'pending' | 'qualified' | 'rewarded' | 'rejected'; code: string | null;
+  referrer: { id: number; name: string; email: string } | null; referred: { id: number; name: string; email: string } | null;
+  qualified_at: string | null; qualifying_rental_id: number | null; reward_coupon: { id: number; code: string; used: boolean; status: string } | null;
+  rejection_reason: string | null; created_at: string | null;
+};
+export const adminReferrals = () => apiAll<ApiReferral>('/admin/referrals', { per_page: 50 });

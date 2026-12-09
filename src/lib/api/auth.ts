@@ -33,7 +33,7 @@ export const me = () => apiData<ApiUser>('/me');
 export const login = (email: string, password: string, remember = true) =>
   apiData<ApiUser>('/login', { method: 'POST', body: { email, password, remember } });
 
-export interface RegisterInput { name: string; email: string; password: string; role: 'tenant' | 'landlord'; phone?: string; locale?: 'en' | 'ar' }
+export interface RegisterInput { name: string; email: string; password: string; role: 'tenant' | 'landlord'; phone?: string; locale?: 'en' | 'ar'; /** 8.4: students only */ referral_code?: string }
 export const register = (b: RegisterInput) =>
   apiData<ApiUser>('/register', { method: 'POST', body: { ...b, password_confirmation: b.password } });
 
