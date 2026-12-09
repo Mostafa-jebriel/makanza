@@ -5,6 +5,9 @@
    - 6.16 maintenance:  GET /admin/maintenance-requests; POST start/resolve{note}/reject{reason}/assign{assignee_id}/comments{body}
    - 6.18 support:      GET /admin/support-cases (index is filtered by the caller's view permissions); POST messages{body,is_internal}/status{status,note}/assign{assignee_id}
    Everything else under /admin stays in roadmap 7.3/7.7 (Stage D). */
+import type { ApiBooking } from './bookings';
+import type { ApiContract } from './contracts';
+import type { ApiRental } from './portal';
 import { api, apiAll, apiData, apiPage } from './client';
 import type { ApiMaintenance } from './portal';
 import type { ApiSupportCase, ApiSupportMessage, SupportStatus } from './support';
@@ -169,3 +172,21 @@ export const adminProperty = (id: number) => apiData<ApiAdminProperty>(`/admin/p
 export const propertyApproval = (id: number, action: 'approve' | 'reject' | 'revoke', reason?: string) =>
   apiData<ApiAdminProperty>(`/admin/properties/${id}/${action}`, { method: 'POST', body: reason ? { reason } : {} });
 export const propertyFeature = (id: number, on: boolean) => apiData<ApiAdminProperty>(`/admin/properties/${id}/${on ? 'feature' : 'unfeature'}`, { method: 'POST' });
+
+/* ---- 7.3-B admin bookings (`bookings.view_all|requests.view_all`; actions `bookings.manage`) and rentals
+   (`rentals.view_all`; end/cancel `rentals.manage`; contracts `contracts.view` / `contracts.review`) ---- */
+export const adminBookings = () => apiAll<ApiBooking>('/admin/bookings', { per_page: 50 }, 10);
+export const adminBooking = (id: number) => apiData<ApiBooking>(`/admin/bookings/${id}`);
+export const bookingAction = (id: number, action: 'accept' | 'reject' | 'cancel', note: string | null) =>
+  apiData<ApiBooking>(`/admin/bookings/${id}/${action}`, { method: 'POST', body: note ? { note } : {} });
+export const completeBooking = (id: number, body: { start_date: string; end_date: string; occupants_count?: number | null }) =>
+  apiData<ApiRental>(`/admin/bookings/${id}/complete`, { method: 'POST', body });
+export const adminRentals = () => apiAll<ApiRental>('/admin/rentals', { per_page: 50 }, 10);
+export const adminRental = (id: number) => apiData<ApiRental>(`/admin/rentals/${id}`);
+export const endRental = (id: number) => apiData<ApiRental>(`/admin/rentals/${id}/end`, { method: 'POST' });
+export const cancelRental = (id: number, reason_code: string, note: string | null) =>
+  apiData<ApiRental>(`/admin/rentals/${id}/cancel`, { method: 'POST', body: { reason_code, ...(note ? { note } : {}) } });
+export const adminRentalContracts = (rentalId: number) => apiAll<ApiContract>(`/admin/rentals/${rentalId}/contracts`);
+export const adminContractPath = (id: number) => `/admin/contracts/${id}/download`;
+export const reviewContract = (id: number, action: 'approve' | 'reject', note: string | null) =>
+  apiData<ApiContract>(`/admin/contracts/${id}/${action}`, { method: 'POST', body: note ? { note } : {} });
