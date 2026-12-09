@@ -5,7 +5,7 @@
    - 6.16 maintenance:  GET /admin/maintenance-requests; POST start/resolve{note}/reject{reason}/assign{assignee_id}/comments{body}
    - 6.18 support:      GET /admin/support-cases (index is filtered by the caller's view permissions); POST messages{body,is_internal}/status{status,note}/assign{assignee_id}
    Everything else under /admin stays in roadmap 7.3/7.7 (Stage D). */
-import { api, apiAll, apiData } from './client';
+import { api, apiAll, apiData, apiPage } from './client';
 import type { ApiMaintenance } from './portal';
 import type { ApiSupportCase, ApiSupportMessage, SupportStatus } from './support';
 import type { ReportReason, ReportTarget } from './reports';
@@ -116,3 +116,17 @@ export interface InviteUserInput { name: string; email: string; role: 'tenant' |
 export interface UpdateUserInput { name?: string; phone?: string | null; locale?: 'en' | 'ar'; role?: 'tenant' | 'landlord' }
 export const inviteUser = (body: InviteUserInput) => apiData<ApiAdminUser>('/admin/users', { method: 'POST', body });
 export const updateUser = (id: number, body: UpdateUserInput) => apiData<ApiAdminUser>(`/admin/users/${id}`, { method: 'PATCH', body });
+
+/* ---- 7.2-D activity (`users.view_activity`) and login history (`login_history.view`) ---- */
+export type LoginEvent = 'login' | 'logout' | 'failed' | 'token_issued' | 'token_revoked' | 'password_reset' | 'locked_out';
+export interface ApiActivityItem {
+  source: 'activity' | 'login' | 'status'; name: string; from_status: string | null; note: string | null;
+  subject: { type: string; id: number } | null; ip_address: string | null; at: string | null;
+}
+export interface ApiLoginHistory {
+  id: number; event: LoginEvent; guard: string; user: { id: number; name: string; email: string } | null;
+  identifier_hash: string | null; ip_address: string | null; user_agent: string | null; request_id: string | null; at: string | null;
+}
+export const userActivity = (id: number, page = 1) => apiPage<ApiActivityItem>(`/admin/users/${id}/activity`, { per_page: 20, page });
+export const loginHistory = (filter: { event?: LoginEvent; user_id?: number } = {}) =>
+  apiAll<ApiLoginHistory>('/admin/login-history', { per_page: 50, ...(filter.event ? { 'filter[event]': filter.event } : {}), ...(filter.user_id ? { 'filter[user_id]': filter.user_id } : {}) }, 4);

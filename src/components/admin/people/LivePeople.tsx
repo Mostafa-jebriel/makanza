@@ -6,11 +6,12 @@
    POST …/block {reason} · /unblock (`users.block`). Phone and student number come back only with
    `users.view_sensitive`. Listings, rentals, ratings and commissions per person have no API yet (7.3),
    so the design's extra columns and detail tabs are not shown here. */
-import { Suspense, useCallback, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  activateUser, adminUser, adminUsers, blockUser, suspendUser, unblockUser, type ApiAdminUser,
+  activateUser, adminUser, adminUsers, blockUser, suspendUser, unblockUser, userActivity, type ApiActivityItem, type ApiAdminUser,
 } from '@/lib/api/admin';
-import { USER_API_ST, VERIFY_API_ST } from '@/lib/admin/labels';
+import { ApiError } from '@/lib/api/client';
+import { ACTIVITY_ACTION, LOGIN_EVENT, USER_API_ST, VERIFY_API_ST } from '@/lib/admin/labels';
 import { Icon } from '@/components/Icon';
 import { Overlay, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
 import { useI18n } from '@/components/providers/AppProvider';
@@ -170,6 +171,7 @@ function UserDrawer({ id, onClose, onChanged }: { id: number; onClose: () => voi
                 ))}
               </ul>
             ) : <p className="muted-s">{t('No status changes yet.', 'مفيش تغييرات في الحالة لسه.')}</p>}
+            {has('users.view_activity') && <ActivityFeed id={u.id} />}
             {!canManage && !canBlock && !canEdit && <p className="muted-s">{t('Your role can view accounts but not change their status.', 'دورك يقدر يشوف الحسابات بس مايقدرش يغيّر حالتها.')}</p>}
           </>}</LiveState>}
           foot={u && (canManage || canBlock || canEdit) ? <>
@@ -201,3 +203,63 @@ function UserDrawer({ id, onClose, onChanged }: { id: number; onClose: () => voi
     </>
   );
 }
+
+/** Latest activity of one account (7.2-D): domain activity, sign-ins and status changes, 20 per page. */
+function ActivityFeed({ id }: { id: number }) {
+  const { t, lt } = useI18n();
+  const { fmt } = useAdmin();
+  const [items, setItems] = useState<ApiActivityItem[]>([]);
+  const [page, setPage] = useState(0);
+  const [last, setLast] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  /** Loads page `next`; page 1 replaces the list (safe when an effect runs twice), later pages append. */
+  const load = useCallback(async (next: number, isCurrent: () => boolean = () => true) => {
+    setBusy(true); setErr(null);
+    try {
+      const r = await userActivity(id, next);
+      if (!isCurrent()) return;
+      setItems((xs) => (next === 1 ? r.data : [...xs, ...r.data])); setPage(next); setLast(r.meta.last_page);
+    } catch (e) { if (isCurrent()) setErr(e instanceof ApiError ? `${e.message} (${e.code})` : t('Could not load the activity.', 'معرفناش نحمّل النشاط.')); }
+    finally { if (isCurrent()) setBusy(false); }
+  }, [id, t]);
+  useEffect(() => {
+    let current = true;
+    void load(1, () => current);
+    return () => { current = false; };
+  }, [load]);
+  const more = () => void load(page === 0 ? 1 : page + 1);
+
+  const text = (x: ApiActivityItem) => x.source === 'login'
+    ? lt(LOGIN_EVENT[x.name]?.label) || x.name
+    : x.source === 'status'
+      ? `${t('Account', 'الحساب')}: ${x.from_status ? `${lt(USER_API_ST[x.from_status]?.label) || x.from_status} → ` : ''}${lt(USER_API_ST[x.name]?.label) || x.name}`
+      : lt(ACTIVITY_ACTION[x.name]) || x.name;
+  const sub = (x: ApiActivityItem) => [
+    x.at && `${fmt.fdate(day(x.at))} ${x.at.slice(11, 16)}`,
+    x.subject && `${x.subject.type} #${x.subject.id}`,
+    x.source === 'login' && x.note,
+    x.ip_address,
+  ].filter(Boolean).join(' · ');
+
+  return (
+    <>
+      <h4 style={{ margin: '20px 0 8px' }}>{t('Activity', 'النشاط')}</h4>
+      {items.length ? (
+        <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 10 }}>
+          {items.map((x, k) => (
+            <li key={k}>
+              <b>{text(x)}</b>
+              <small className="muted-s" style={{ display: 'block' }}>{sub(x)}</small>
+              {x.source === 'status' && x.note && <p className="muted-s">“{x.note}”</p>}
+            </li>
+          ))}
+        </ul>
+      ) : !busy && !err && <p className="muted-s">{t('No activity recorded yet.', 'مفيش نشاط متسجّل لسه.')}</p>}
+      {err && <p role="alert" style={{ color: 'var(--danger)' }}>{err} <button type="button" className="btn btn-ghost" onClick={more}>{t('Try again', 'حاول تاني')}</button></p>}
+      {busy && <p className="muted-s">{t('Loading…', 'جاري التحميل…')}</p>}
+      {!busy && !err && page > 0 && page < last && <button type="button" className="btn btn-outline" onClick={more}>{t('Show more', 'اعرض أكتر')}</button>}
+    </>
+  );
+}
+
