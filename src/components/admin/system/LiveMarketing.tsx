@@ -5,17 +5,22 @@
    server starts/ends campaigns on their dates. Featured campaigns hold property placements (set from the property drawer).
    Reach, clicks, channel and audience are in the design but not tracked (Q32): shown disabled as "not available yet". */
 import { useCallback, useState } from 'react';
-import { adminCampaigns, createCampaign, endCampaign, startCampaign, updateCampaign, type ApiCampaign, type CampaignType } from '@/lib/api/admin';
+import {
+  adminCampaigns, adminCoupon, adminCoupons, createCampaign, createCoupon, disableCoupon, endCampaign, startCampaign, updateCampaign, updateCoupon,
+  type ApiCampaign, type ApiCoupon, type CampaignType,
+} from '@/lib/api/admin';
+import { apiAll } from '@/lib/api/client';
 import { CMP_API_ST } from '@/lib/admin/labels';
 import { Icon } from '@/components/Icon';
-import { Field, Overlay, PageHead, StatCard, StatusPill } from '@/components/portal/ui';
+import { Field, Overlay, PageHead, Pill, StatCard, StatusPill } from '@/components/portal/ui';
 import { useI18n } from '@/components/providers/AppProvider';
 import { useAdmin } from '../AdminPortal';
-import { Seg } from '../ui';
+import { DataTable } from '../DataTable';
+import { KV, Seg } from '../ui';
 import { LiveState, apiErrText, day, useLive, useStaff } from '../ops/live';
 import { ModalFoot } from './shared';
 
-type Tab = 'campaigns';
+type Tab = 'campaigns' | 'coupons';
 
 function useTypeName() {
   const { t } = useI18n();
@@ -145,17 +150,176 @@ function CampaignsTab() {
   );
 }
 
+/* ---------------- coupons (8.3): GET/POST/PATCH /admin/coupons, POST …/{id}/disable ---------------- */
+function useCouponText() {
+  const { t, num } = useI18n();
+  const { fmt } = useAdmin();
+  return {
+    discount: (c: ApiCoupon) => (c.discount_type === 'percent' ? `${num(Number(c.value))}%` : `${num(Number(c.value))} ${c.currency_code ?? ''}`),
+    uses: (c: ApiCoupon) => (c.max_redemptions ? `${num(c.redemptions_count)} / ${num(c.max_redemptions)}` : num(c.redemptions_count)),
+    validity: (c: ApiCoupon) => (c.valid_until ? `${t('until', 'لحد')} ${fmt.fdate(day(c.valid_until))}` : t('no end date', 'من غير نهاية')),
+  };
+}
+
+function CouponModal({ c, onClose, onSaved }: { c: ApiCoupon | null; onClose: () => void; onSaved: () => void }) {
+  const { t } = useI18n();
+  const { toastMsg } = useAdmin();
+  const used = (c?.redemptions_count ?? 0) > 0;
+  const curs = useLive<{ id: number; code: string; name: string }>(useCallback(async () => (await apiAll<{ code: string; name: string }>('/currencies')).map((x, i) => ({ ...x, id: i + 1 })), []));
+  const camps = useLive<ApiCampaign>(useCallback(() => adminCampaigns({ type: 'discount' }).catch(() => [] as ApiCampaign[]), []));
+  const [d, setD] = useState({
+    code: c?.code ?? '', type: c?.discount_type ?? 'percent', value: c?.value ? String(Number(c.value)) : '', cur: c?.currency_code ?? 'EGP',
+    max: c?.max_redemptions ? String(c.max_redemptions) : '', per: c?.per_user_limit ? String(c.per_user_limit) : '1',
+    from: c?.valid_from?.slice(0, 10) ?? '', until: c?.valid_until?.slice(0, 10) ?? '', camp: c?.campaign?.id ? String(c.campaign.id) : '',
+  });
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof d) => (e: { target: { value: string } }) => setD((x) => ({ ...x, [k]: e.target.value }));
+  const save = async () => {
+    if (!/^[A-Za-z0-9_-]{3,40}$/.test(d.code.trim())) return setErr(t('Code: 3–40 letters, digits, - or _.', 'الكود: ٣–٤٠ حرف أو رقم أو - أو _.'));
+    if (!(Number(d.value) > 0) || (d.type === 'percent' && Number(d.value) > 100)) return setErr(t('Enter a valid discount.', 'اكتب خصم صحيح.'));
+    setBusy(true); setErr(null);
+    const body = {
+      ...(used ? {} : { code: d.code.trim(), discount_type: d.type as ApiCoupon['discount_type'], value: d.value, currency_code: d.type === 'fixed' ? d.cur : null }),
+      max_redemptions: d.max ? Number(d.max) : null, per_user_limit: d.per ? Number(d.per) : null,
+      valid_from: d.from ? new Date(`${d.from}T00:00:00`).toISOString() : null, valid_until: d.until ? new Date(`${d.until}T23:59:00`).toISOString() : null,
+      campaign_id: d.camp ? Number(d.camp) : null,
+    };
+    try {
+      if (c) await updateCoupon(c.id, body); else await createCoupon(body);
+      toastMsg(t('Coupon saved', 'الكوبون اتحفظ'), 'tag'); onSaved(); onClose();
+    } catch (e) { setErr(apiErrText(e, t('Could not save the coupon', 'معرفناش نحفظ الكوبون'))); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Overlay title={c ? c.code : t('New coupon', 'كوبون جديد')} sub={t('Coupons discount the platform commission a student pays — never the rent.', 'الكوبونات بتخصم من عمولة المنصة اللي الطالب بيدفعها — مش من الإيجار.')} onClose={onClose}
+      body={
+        <form onSubmit={(e) => { e.preventDefault(); void save(); }} noValidate>
+          {used && <div className="rule-b sm warn"><Icon name="info" size="sm" /><span>{t('Already used: code and discount are locked.', 'اتستخدم قبل كده: الكود والخصم مقفولين.')}</span></div>}
+          <Field label={t('Code', 'الكود')} htmlFor="cp-code" req hint={t('Students type it; saved in capitals.', 'الطالب بيكتبه؛ بيتحفظ بحروف كبيرة.')}><input id="cp-code" className="input" dir="ltr" disabled={used} maxLength={40} value={d.code} onChange={set('code')} /></Field>
+          <div className="fg">
+            <Field label={t('Discount type', 'نوع الخصم')} htmlFor="cp-type"><select id="cp-type" className="select" disabled={used} value={d.type} onChange={set('type')}><option value="percent">{t('Percent', 'نسبة')}</option><option value="fixed">{t('Fixed amount', 'مبلغ ثابت')}</option></select></Field>
+            <Field label={d.type === 'percent' ? t('Percent (1–100)', 'النسبة (١–١٠٠)') : t('Amount', 'المبلغ')} htmlFor="cp-val" req><input id="cp-val" className="input" type="number" min="0" step="any" disabled={used} value={d.value} onChange={set('value')} /></Field>
+          </div>
+          {d.type === 'fixed' && (
+            <Field label={t('Currency', 'العملة')} htmlFor="cp-cur" hint={t('Applies only to commissions in this currency.', 'بيتطبق بس على العمولات بالعملة دي.')}>
+              <select id="cp-cur" className="select" disabled={used} value={d.cur} onChange={set('cur')}>{curs.rows.map((x) => <option key={x.code} value={x.code}>{x.code} — {x.name}</option>)}</select>
+            </Field>
+          )}
+          <div className="fg">
+            <Field label={t('Total uses (optional)', 'إجمالي الاستخدام (اختياري)')} htmlFor="cp-max" hint={t('Empty = unlimited', 'فاضي = من غير حد')}><input id="cp-max" className="input" type="number" min="1" value={d.max} onChange={set('max')} /></Field>
+            <Field label={t('Uses per student (optional)', 'لكل طالب (اختياري)')} htmlFor="cp-per"><input id="cp-per" className="input" type="number" min="1" max="1000" value={d.per} onChange={set('per')} /></Field>
+          </div>
+          <div className="fg">
+            <Field label={t('Valid from (optional)', 'صالح من (اختياري)')} htmlFor="cp-from"><input id="cp-from" className="input" type="date" value={d.from} onChange={set('from')} /></Field>
+            <Field label={t('Valid until (optional)', 'صالح لحد (اختياري)')} htmlFor="cp-until"><input id="cp-until" className="input" type="date" value={d.until} onChange={set('until')} /></Field>
+          </div>
+          <Field label={t('Campaign (optional)', 'الحملة (اختياري)')} htmlFor="cp-camp" hint={t('Discount campaigns only. While linked, the coupon works only when the campaign is running.', 'حملات الخصم بس. طول ما هو مربوط، الكوبون بيشتغل بس والحملة شغالة.')}>
+            <select id="cp-camp" className="select" value={d.camp} onChange={set('camp')}>
+              <option value="">{t('No campaign', 'من غير حملة')}</option>
+              {camps.rows.filter((x) => ['draft', 'scheduled', 'active'].includes(x.status) || String(x.id) === d.camp).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+          </Field>
+          {err && <p role="alert" style={{ color: 'var(--danger)' }}>{err}</p>}
+        </form>
+      }
+      foot={<ModalFoot onCancel={onClose} onOk={() => { void save(); }} loading={busy} label={t('Save', 'احفظ')} />} />
+  );
+}
+
+function CouponDrawer({ id, onClose, onEdit, onChanged }: { id: number; onClose: () => void; onEdit: (c: ApiCoupon) => void; onChanged: () => void }) {
+  const { t, num } = useI18n();
+  const { fmt, confirm, toastMsg } = useAdmin();
+  const txt = useCouponText();
+  const live = useLive<ApiCoupon>(useCallback(async () => [await adminCoupon(id)], [id]));
+  const c = live.rows[0];
+  const disable = () => confirm({
+    title: t('Disable this coupon?', 'تقفل الكوبون ده؟'), body: t('Students can no longer use it. Discounts already given stay.', 'الطلاب مش هيقدروا يستخدموه. الخصومات اللي اتعملت بتفضل.'),
+    label: t('Disable', 'اقفل'), danger: true,
+    onOk: async () => {
+      try { await disableCoupon(id); toastMsg(t('Coupon disabled', 'الكوبون اتقفل')); void live.reload(); onChanged(); }
+      catch (e) { toastMsg(apiErrText(e, t('Could not disable the coupon', 'معرفناش نقفل الكوبون')), 'alert'); }
+    },
+  });
+  return (
+    <Overlay kind="drawer" onClose={onClose} title={c?.code ?? t('Coupon', 'كوبون')}
+      body={<LiveState live={live}>{c && <>
+        <div className="dw-sec">{c.status === 'active' ? <Pill tone="success">{t('Active', 'شغال')}</Pill> : <Pill tone="muted">{t('Disabled', 'مقفول')}</Pill>} {c.source === 'referral' && <Pill tone="neutral">{t('Referral reward', 'مكافأة دعوة')}</Pill>}</div>
+        <KV rows={[
+          [t('Discount', 'الخصم'), `${txt.discount(c)} ${t('off the commission', 'من العمولة')}`],
+          [t('Used', 'اتستخدم'), txt.uses(c)],
+          !!c.per_user_limit && [t('Per student', 'لكل طالب'), String(c.per_user_limit)],
+          [t('Valid', 'صالح'), `${c.valid_from ? fmt.fdate(day(c.valid_from)) : t('now', 'من دلوقتي')} → ${c.valid_until ? fmt.fdate(day(c.valid_until)) : t('no end date', 'من غير نهاية')}`],
+          !!c.campaign && [t('Campaign', 'الحملة'), c.campaign.name],
+          !!c.issued_to && [t('Issued to', 'متاح لـ'), c.issued_to.name],
+        ]} />
+        <h4 style={{ margin: '20px 0 8px' }}>{t('Latest uses', 'آخر استخدامات')}</h4>
+        {c.redemptions?.length ? (
+          <div className="mini-list">{c.redemptions.map((r) => (
+            <div key={r.id} className="ml-i"><span className="cell-sub" style={{ flex: 1 }}><b>{r.user?.name ?? '—'}</b><small>{t('Commission', 'عمولة')} #{r.commission_id}{r.created_at ? ` · ${fmt.fdate(day(r.created_at))}` : ''}</small></span><span className="ml-r num">−{num(Number(r.discount.amount))} {r.discount.currency}</span></div>
+          ))}</div>
+        ) : <p className="muted-s">{t('Not used yet.', 'لسه ما اتستخدمش.')}</p>}
+      </>}</LiveState>}
+      foot={c && c.status === 'active' ? <>
+        {c.source === 'manual' && <button type="button" className="btn btn-ghost" onClick={() => onEdit(c)}><Icon name="edit" size="sm" />{t('Edit', 'عدّل')}</button>}
+        <button type="button" className="btn btn-ghost" style={{ color: 'var(--danger)' }} onClick={disable}>{t('Disable', 'اقفل')}</button>
+      </> : undefined} />
+  );
+}
+
+function CouponsTab() {
+  const { t, num } = useI18n();
+  const txt = useCouponText();
+  const live = useLive<ApiCoupon>(useCallback(() => adminCoupons(), []));
+  const [edit, setEdit] = useState<ApiCoupon | 'new' | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  const C_ = live.rows;
+  return (
+    <LiveState live={live}>
+      <div className="row between" style={{ marginBottom: 12 }}>
+        <span />
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => setEdit('new')}><Icon name="plus" size="sm" />{t('New coupon', 'كوبون جديد')}</button>
+      </div>
+      <div className="stats">
+        <StatCard icon="tag" tone="t-cedar" value={num(C_.filter((c) => c.status === 'active').length)} label={t('Active coupons', 'كوبونات شغالة')} />
+        <StatCard icon="check" tone="t-succ" value={num(C_.reduce((s, c) => s + c.redemptions_count, 0))} label={t('Times used', 'مرات الاستخدام')} />
+        <StatCard icon="users" tone="t-saff" value={num(C_.filter((c) => c.source === 'referral').length)} label={t('Referral rewards issued', 'مكافآت دعوة اتصرفت')} />
+      </div>
+      <DataTable<ApiCoupon>
+        id="coupons" rows={C_} rowKey={(c) => String(c.id)} exportName="coupons"
+        placeholder={t('Search codes…', 'دوّر بالكود…')} search={(c) => `${c.code} ${c.campaign?.name ?? ''} ${c.issued_to?.name ?? ''}`}
+        tabs={[
+          { value: 'all', label: t('All', 'الكل'), test: () => true },
+          { value: 'active', label: t('Active', 'شغالة'), test: (c: ApiCoupon) => c.status === 'active' },
+          { value: 'disabled', label: t('Disabled', 'مقفولة'), test: (c: ApiCoupon) => c.status === 'disabled' },
+          { value: 'referral', label: t('Referral rewards', 'مكافآت الدعوة'), test: (c: ApiCoupon) => c.source === 'referral' },
+        ]}
+        onRowClick={(c) => setOpen(c.id)}
+        columns={[
+          { key: 'code', header: t('Code', 'الكود'), render: (c) => <span><b dir="ltr">{c.code}</b>{c.issued_to && <small className="muted-s" style={{ display: 'block' }}>{t('for', 'لـ')} {c.issued_to.name}</small>}</span>, sortValue: (c) => c.code, csv: (c) => c.code },
+          { key: 'd', header: t('Discount', 'الخصم'), render: (c) => <span className="num">{txt.discount(c)}</span>, csv: (c) => `${c.value} ${c.discount_type === 'percent' ? '%' : c.currency_code}` },
+          { key: 'u', header: t('Used', 'اتستخدم'), render: (c) => <span className="num">{txt.uses(c)}</span>, sortValue: (c) => c.redemptions_count, csv: (c) => String(c.redemptions_count) },
+          { key: 'v', header: t('Valid', 'الصلاحية'), render: (c) => <span className="muted-s">{txt.validity(c)}</span>, sortValue: (c) => c.valid_until ?? '9999', csv: (c) => c.valid_until ?? '' },
+          { key: 's', header: t('Status', 'الحالة'), render: (c) => (c.status === 'active' ? <Pill tone="success">{t('Active', 'شغال')}</Pill> : <Pill tone="muted">{t('Disabled', 'مقفول')}</Pill>), sortValue: (c) => c.status, csv: (c) => c.status },
+        ]} />
+      {open !== null && <CouponDrawer id={open} onClose={() => setOpen(null)} onEdit={(c) => { setOpen(null); setEdit(c); }} onChanged={() => { void live.reload(); }} />}
+      {edit && <CouponModal c={edit === 'new' ? null : edit} onClose={() => setEdit(null)} onSaved={() => { void live.reload(); }} />}
+    </LiveState>
+  );
+}
+
 export function LiveMarketingScreen() {
   const { t } = useI18n();
   const { has } = useStaff();
   const tabs: [Tab, string][] = [];
   if (has('campaigns.manage')) tabs.push(['campaigns', t('Campaigns', 'الحملات')]);
+  if (has('coupons.manage')) tabs.push(['coupons', t('Coupons', 'الكوبونات')]);
   const [tab, setTab] = useState<Tab>(tabs[0]?.[0] ?? 'campaigns');
   return (
     <>
       <PageHead title={t('Marketing & promotions', 'التسويق والعروض')} sub={t('Campaigns and featured placements. Reach and clicks are not tracked.', 'الحملات وتمييز العقارات. الوصول والضغطات مش بيتتبعوا.')} />
       {tabs.length > 1 && <div style={{ marginBottom: 16 }}><Seg value={tab} items={tabs} onChange={setTab} label={t('Marketing sections', 'أقسام التسويق')} /></div>}
-      {tabs.length === 0 ? <p className="muted-s">{t('You do not have access to marketing.', 'معندكش صلاحية على التسويق.')}</p> : tab === 'campaigns' && <CampaignsTab />}
+      {tabs.length === 0 ? <p className="muted-s">{t('You do not have access to marketing.', 'معندكش صلاحية على التسويق.')}</p> : tab === 'campaigns' ? <CampaignsTab /> : <CouponsTab />}
     </>
   );
 }

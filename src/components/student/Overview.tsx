@@ -14,6 +14,7 @@ import { usePortal } from '@/components/portal/StudentPortal';
 import { Avatar, StatusPill, propImg } from '@/components/portal/ui';
 import { Countdown } from './home/shared';
 import { useMessageLandlord } from './home/landlord';
+import { CommissionCard } from './money/CommissionCard';
 
 const GAP = (g: string) => ({ ['--gap' as string]: g });
 
@@ -194,6 +195,8 @@ export function Overview() {
         </div>
         {notifCard}
       </div>
+
+      <CommissionCard />
 
       <div className="ctiles">
         {tiles.map(([ic, label, h]) => (

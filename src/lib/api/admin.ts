@@ -330,3 +330,18 @@ export const createCampaign = (body: CampaignInput) => apiData<ApiCampaign>('/ad
 export const updateCampaign = (id: number, body: CampaignInput) => apiData<ApiCampaign>(`/admin/campaigns/${id}`, { method: 'PATCH', body });
 export const startCampaign = (id: number) => apiData<ApiCampaign>(`/admin/campaigns/${id}/start`, { method: 'POST' });
 export const endCampaign = (id: number) => apiData<ApiCampaign>(`/admin/campaigns/${id}/end`, { method: 'POST' });
+
+/* ---- 8.3 coupons (`coupons.manage`); target is always the student's commission (Q21) ---- */
+export type ApiCoupon = {
+  id: number; code: string; discount_type: 'fixed' | 'percent'; value: string; currency_code: string | null; target: 'commission';
+  max_redemptions: number | null; per_user_limit: number | null; redemptions_count: number; valid_from: string | null; valid_until: string | null;
+  status: 'active' | 'disabled'; source: 'manual' | 'referral'; campaign?: { id: number; name: string; status: string } | null;
+  issued_to?: { id: number; name: string } | null; created_at: string | null;
+  redemptions?: { id: number; user: { id: number; name: string } | null; commission_id: number; discount: { amount: string; currency: string }; created_at: string | null }[];
+};
+export type CouponInput = Partial<Pick<ApiCoupon, 'code' | 'discount_type' | 'value' | 'currency_code' | 'max_redemptions' | 'per_user_limit' | 'valid_from' | 'valid_until'> & { campaign_id: number | null }>;
+export const adminCoupons = () => apiAll<ApiCoupon>('/admin/coupons', { per_page: 50 });
+export const adminCoupon = (id: number) => apiData<ApiCoupon>(`/admin/coupons/${id}`);
+export const createCoupon = (body: CouponInput) => apiData<ApiCoupon>('/admin/coupons', { method: 'POST', body });
+export const updateCoupon = (id: number, body: CouponInput) => apiData<ApiCoupon>(`/admin/coupons/${id}`, { method: 'PATCH', body });
+export const disableCoupon = (id: number) => apiData<ApiCoupon>(`/admin/coupons/${id}/disable`, { method: 'POST' });

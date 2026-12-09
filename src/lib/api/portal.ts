@@ -110,3 +110,11 @@ export const landlordDashboard = () => apiData<LandlordDashboard>('/landlord/das
 export const placeTotals = (d: LandlordDashboard): PlaceCounts =>
   (['unit', 'room', 'bed'] as const).reduce((s, k) => ({ total: s.total + d.rentables[k].total, available: s.available + d.rentables[k].available, reserved: s.reserved + d.rentables[k].reserved, occupied: s.occupied + d.rentables[k].occupied }), { total: 0, available: 0, reserved: 0, occupied: 0 });
 
+
+/* ---- 8.3 student commission + coupon: GET /tenant/commissions, POST /tenant/coupons/redeem ---- */
+export interface ApiTenantCommission {
+  id: number; rental_id: number; amount: Money; discount: Money; coupon_code: string | null;
+  status: 'due' | 'collected' | 'waived'; due_date: string | null; created_at: string | null;
+}
+export const tenantCommissions = (status?: 'due' | 'collected' | 'waived') => apiAll<ApiTenantCommission>('/tenant/commissions', status ? { 'filter[status]': status } : {});
+export const redeemCoupon = (code: string, commissionId: number) => apiData<ApiTenantCommission>('/tenant/coupons/redeem', { method: 'POST', body: { code, commission_id: commissionId } });
