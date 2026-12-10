@@ -6,7 +6,7 @@
    Reach, clicks, channel and audience are in the design but not tracked (Q32): shown disabled as "not available yet". */
 import { useCallback, useState } from 'react';
 import {
-  adminCampaigns, adminCoupon, adminCoupons, adminReferrals, type ApiReferral, createCampaign, createCoupon, disableCoupon, endCampaign, startCampaign, updateCampaign, updateCoupon,
+  adminCampaigns, adminCoupon, campaignAnalytics, type ApiCampaignAnalytics, adminCoupons, adminReferrals, type ApiReferral, createCampaign, createCoupon, disableCoupon, endCampaign, startCampaign, updateCampaign, updateCoupon,
   type ApiCampaign, type ApiCoupon, type CampaignType,
 } from '@/lib/api/admin';
 import { apiAll } from '@/lib/api/client';
@@ -86,9 +86,44 @@ function CampaignModal({ c, onClose, onSaved }: { c: ApiCampaign | null; onClose
   );
 }
 
+/** 8.5: what MAKANZA records for one campaign. Per-currency totals are never summed together. */
+function AnalyticsDrawer({ c, onClose }: { c: ApiCampaign; onClose: () => void }) {
+  const { t, num } = useI18n();
+  const live = useLive<ApiCampaignAnalytics & { id: number }>(useCallback(async () => [{ ...(await campaignAnalytics(c.id)), id: c.id }], [c.id]));
+  const a = live.rows[0];
+  const NA = () => <span className="muted-s" style={{ opacity: 0.6 }}>— · {t('Not available yet', 'مش متاح لسه')}</span>;
+  return (
+    <Overlay kind="drawer" onClose={onClose} title={c.name} sub={t('Campaign results', 'نتائج الحملة')}
+      body={<LiveState live={live}>{a && <>
+        <h4 style={{ margin: '0 0 8px' }}>{t('Coupons', 'الكوبونات')}</h4>
+        <KV rows={[
+          [t('Coupons in this campaign', 'كوبونات الحملة'), num(a.coupons.count)],
+          [t('Times used', 'مرات الاستخدام'), num(a.coupons.redemptions)],
+          ...(a.coupons.discounts.length
+            ? a.coupons.discounts.map((d): [string, string] => [`${t('Discount given', 'خصم اتعمل')} (${d.currency})`, `${num(Number(d.amount))} ${d.currency} · ${t(`${d.redemptions} uses`, `${d.redemptions} استخدام`)}`])
+            : [[t('Discount given', 'خصم اتعمل'), '—'] as [string, string]]),
+          [t('Bookings / rentals with its coupons', 'حجوزات / إيجارات بكوبوناتها'), `${num(a.attributed.bookings)} / ${num(a.attributed.rentals)}`],
+        ]} />
+        {c.type === 'featured' && <>
+          <h4 style={{ margin: '20px 0 8px' }}>{t('Featured placements', 'تمييز العقارات')}</h4>
+          <KV rows={[
+            [t('Properties featured', 'عقارات اتميّزت'), num(a.featured.properties)],
+            [t('Bookings on them during the campaign', 'حجوزات عليها وقت الحملة'), num(a.featured.bookings_in_window)],
+            [t('Rentals from those bookings', 'إيجارات من الحجوزات دي'), num(a.featured.rentals_from_those_bookings)],
+          ]} />
+        </>}
+        <h4 style={{ margin: '20px 0 8px' }}>{t('Reach', 'الوصول')}</h4>
+        <KV rows={[[t('Impressions', 'مرات الظهور'), <NA key="i" />], [t('Clicks', 'ضغطات'), <NA key="c" />], [t('Attributed sign-ups', 'تسجيلات منسوبة'), <NA key="s" />]]} />
+        <p className="muted-s" style={{ marginTop: 12 }}>{t('Bookings on featured properties are counted by date; they were not necessarily caused by the campaign.', 'الحجوزات على العقارات المميّزة محسوبة بالتاريخ؛ مش شرط تكون بسبب الحملة.')}</p>
+      </>}</LiveState>} />
+  );
+}
+
 function CampaignsTab() {
   const { t, num } = useI18n();
   const { fmt, confirm, toastMsg } = useAdmin();
+  const { has } = useStaff();
+  const [stats, setStats] = useState<ApiCampaign | null>(null);
   const typeName = useTypeName();
   const live = useLive<ApiCampaign>(useCallback(() => adminCampaigns(), []));
   const [edit, setEdit] = useState<ApiCampaign | 'new' | null>(null);
@@ -139,6 +174,7 @@ function CampaignsTab() {
               <NotYet />
               <div className="row" style={{ ['--gap' as string]: '8px', marginTop: 12 }}>
                 {['draft', 'scheduled', 'active'].includes(c.status) && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEdit(c)}><Icon name="edit" size="sm" />{t('Edit', 'عدّل')}</button>}
+                {has('marketing_analytics.view') && c.status !== 'draft' && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setStats(c)}><Icon name="chart" size="sm" />{t('Results', 'النتائج')}</button>}
                 {c.status === 'draft' && <button type="button" className="btn btn-outline btn-sm" onClick={() => act(c, 'start')}><Icon name="play" size="sm" />{t('Start', 'ابدأ')}</button>}
                 {['draft', 'scheduled', 'active'].includes(c.status) && <button type="button" className="btn btn-ghost btn-sm" onClick={() => act(c, 'end')}><Icon name="pause" size="sm" />{c.status === 'active' ? t('End', 'أنهي') : t('Cancel', 'الغي')}</button>}
               </div>
@@ -147,6 +183,7 @@ function CampaignsTab() {
         </div>
       )}
       {edit && <CampaignModal c={edit === 'new' ? null : edit} onClose={() => setEdit(null)} onSaved={() => { void live.reload(); }} />}
+      {stats && <AnalyticsDrawer c={stats} onClose={() => setStats(null)} />}
     </LiveState>
   );
 }

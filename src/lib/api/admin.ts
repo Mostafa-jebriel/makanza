@@ -354,3 +354,13 @@ export type ApiReferral = {
   rejection_reason: string | null; created_at: string | null;
 };
 export const adminReferrals = () => apiAll<ApiReferral>('/admin/referrals', { per_page: 50 });
+
+/* ---- 8.5 campaign analytics (`marketing_analytics.view`); impressions/clicks are not tracked (Q32) ---- */
+export type ApiCampaignAnalytics = {
+  campaign: Pick<ApiCampaign, 'id' | 'name' | 'type' | 'status' | 'starts_at' | 'ends_at'>;
+  coupons: { count: number; redemptions: number; discounts: { currency: string; amount: string; redemptions: number }[] };
+  attributed: { rentals: number; bookings: number };
+  featured: { properties: number; bookings_in_window: number; rentals_from_those_bookings: number };
+  tracking: { impressions: null; clicks: null };
+};
+export const campaignAnalytics = (id: number) => apiData<ApiCampaignAnalytics>(`/admin/marketing/campaigns/${id}/analytics`);
